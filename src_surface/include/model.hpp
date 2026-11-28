@@ -129,8 +129,17 @@ HD inline void topology(int c,Grid g,Config cfg){
         filled|=g.type[b]==Interface&&g.proposal[b]==Liquid;
         emptied|=g.type[b]==Interface&&g.proposal[b]==Gas;
     }
+    /*Temporary replacement
     if((t==Gas&&filled)||(t==Liquid&&emptied)
-       ||(t==Interface&&((p==Liquid&&emptied)||(p==Gas&&filled))))p=Interface;
+       ||(t==Interface&&((p==Liquid&&emptied)||(p==Gas&&filled))))p=Interface;*/
+
+    // Give emptying priority over filling to prevent mutual cancellation.
+    if ((t == Gas && filled)
+        || (t == Liquid && emptied)
+        || (t == Interface && p == Liquid && emptied)) {
+        p = Interface;
+    }
+    
     g.planned[c]=p;
 }
 HD inline void refill(int c,Grid g,Config cfg){
