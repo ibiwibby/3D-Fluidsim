@@ -109,6 +109,17 @@ HD inline void propose(int c,Grid g,Config cfg){
         // Hysteresis avoids flag chatter; temporary over/underfill is retained, not discarded.
         if(g.mass_next[c]>1.001*g.rho[c])g.proposal[c]=Liquid;
         else if(g.mass_next[c]<-.001*g.rho[c])g.proposal[c]=Gas;
+        else {
+            // Remove under-resolved interface fringes before they detach and
+            // accelerate in place. Conversion still uses conservative excess
+            // redistribution; without a recipient finalize defers conversion.
+            bool liquid=false,interface_neighbor=false;
+            for(int i=1;i<Q;++i){int b=neighbor(c,i,cfg);if(b<0)continue;
+                liquid|=g.type[b]==Liquid;
+                interface_neighbor|=g.type[b]==Interface;
+            }
+            if(!liquid&&interface_neighbor&&g.mass_next[c]<.5*g.rho[c])g.proposal[c]=Gas;
+        }
     }
 }
 HD inline void topology(int c,Grid g,Config cfg){
@@ -141,6 +152,23 @@ HD inline void excess(int c,Grid g,Config cfg){
     g.excess[c]=0;g.recipients[c]=0;
     if(g.type[c]!=Interface||g.planned[c]==Interface)return;
     for(int i=1;i<Q;++i){int b=neighbor(c,i,cfg);if(b>=0&&g.planned[b]==Interface)++g.recipients[c];}
+    // Positive-mass cleanup is optional. Account for ALL proposed donations
+    // using immutable plans before allowing it, so simultaneous cleanup cannot
+    // overfill a shared recipient. Normal over/underfill conversions keep their
+    // original behavior. A deferred cleanup retains every bit of its mass.
+    if(g.planned[c]==Gas&&g.mass_next[c]>0&&g.recipients[c]){
+        for(int i=1;i<Q;++i){int b=neighbor(c,i,cfg);if(b<0||g.planned[b]!=Interface)continue;
+            Real upper=g.mass_next[b];
+            for(int j=1;j<Q;++j){int d=neighbor(b,j,cfg);
+                if(d<0||g.type[d]!=Interface||g.planned[d]==Interface)continue;
+                Real donation=g.mass_next[d]-(g.planned[d]==Liquid?g.rho[d]:0);
+                if(donation<=0)continue;
+                int count=0;for(int k=1;k<Q;++k){int r=neighbor(d,k,cfg);if(r>=0&&g.planned[r]==Interface)++count;}
+                if(count)upper+=donation/count;
+            }
+            if(upper>1.2*g.rho[b]){g.recipients[c]=0;return;}
+        }
+    }
     // With no eligible recipient, postpone the conversion and retain its mass.
     if(g.recipients[c])g.excess[c]=g.mass_next[c]-(g.planned[c]==Liquid?g.rho[c]:0);
 }

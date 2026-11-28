@@ -13,7 +13,7 @@ endif
 STEPS ?= 1000
 OUTPUT_EVERY ?= 20
 OUTPUT ?= ../results/surface
-.PHONY: all run tank check host-check memcheck clean
+.PHONY: all run tank check host-check dam-regression memcheck clean
 all: $(TARGET)
 $(TARGET): main.cu include/model.hpp include/output.hpp
 	@mkdir -p $(BUILD)
@@ -33,3 +33,9 @@ host-check:
 	python3 tests/check_vti.py build/host/sample.vti
 clean:
 	rm -rf build
+
+# CPU execution of the shared numerical stages; not a GPU benchmark.
+dam-regression:
+	@mkdir -p build/host
+	$(CXX) -std=c++17 -O3 -Iinclude tests/dam_regression.cpp -o build/host/dam_regression
+	./build/host/dam_regression

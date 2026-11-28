@@ -26,7 +26,7 @@ class Simulation {
     std::vector<void*> allocations;
     template<class T> T* alloc(std::size_t n){T* ptr=nullptr;CUDA(cudaMalloc(reinterpret_cast<void**>(&ptr),n*sizeof(T)));allocations.push_back(ptr);return ptr;}
 public:
-    Config c;Grid g{};int* error=nullptr;
+    Config c;Grid g{};int* error=nullptr;int completed_steps=0;
     explicit Simulation(Config cfg):c(cfg){
         c.validate();g.n=c.cells();
         try{
@@ -42,13 +42,33 @@ public:
     void check(){
         CUDA(cudaMemset(error,0,sizeof(int)));validate<<<(g.n+127)/128,128>>>(g,c,error);CUDA(cudaGetLastError());
         int code=0;CUDA(cudaMemcpy(&code,error,sizeof(int),cudaMemcpyDeviceToHost));
-        if(code)throw std::runtime_error("GPU validation failed, code "+std::to_string(code)+" (1 mass, 2 population, 3 density, 4 Mach>=0.1, 5 topology, 6 fill overshoot)");
+        if(code){
+            std::ostringstream message;
+            message<<"GPU validation failed at step "<<completed_steps<<", code "<<code
+                   <<" (1 mass, 2 population, 3 density, 4 Mach>=0.1, 5 topology, 6 fill overshoot)";
+            if(code==4){
+                auto f=fields();int peak=0;Real maximum=-1;
+                for(int x=0;x<g.n;++x)if(wet(int(f.types[x]))){
+                    Real a=f.velocity[3*x],b=f.velocity[3*x+1],d=f.velocity[3*x+2];
+                    Real speed2=a*a+b*b+d*d;
+                    if(speed2>maximum){maximum=speed2;peak=x;}
+                }
+                int counts[4]={};
+                for(int i=1;i<Q;++i){int b=neighbor(peak,i,c);++counts[b<0?Solid:int(f.types[b])];}
+                message<<"; fastest wet cell xyz=("<<peak%c.nx<<','<<(peak/c.nx)%c.ny<<','<<peak/(c.nx*c.ny)
+                       <<") type="<<f.types[peak]<<" raw_fill="<<f.mass[peak]/f.density[peak]
+                       <<" velocity=("<<f.velocity[3*peak]<<','<<f.velocity[3*peak+1]<<','<<f.velocity[3*peak+2]
+                       <<") Mach="<<std::sqrt(3*maximum)<<" neighbors gas/liquid/interface/solid="
+                       <<counts[Gas]<<'/'<<counts[Liquid]<<'/'<<counts[Interface]<<'/'<<counts[Solid];
+            }
+            throw std::runtime_error(message.str());
+        }
     }
     void step(){
 #define PASS(name) k_##name<<<(g.n+127)/128,128>>>(g,c);CUDA(cudaGetLastError())
         PASS(collide);PASS(transport);PASS(propose);PASS(topology);PASS(refill);PASS(excess);PASS(finalize);
 #undef PASS
-        std::swap(g.f,g.next);check();
+        std::swap(g.f,g.next);++completed_steps;check();
     }
     Fields fields(){
         std::vector<Real> pop(std::size_t(Q)*g.n),mass(g.n);std::vector<int> type(g.n);
@@ -65,11 +85,14 @@ public:
         return f;
     }
 };
-struct Stats {Real mass=0,speed=0,min_fill=1,max_fill=0;int interfaces=0;};
+struct Stats {Real mass=0,speed=0,liquid_speed=0,interface_speed=0,min_fill=1,max_fill=0;int interfaces=0;};
 Stats stats(const Fields& f){
     Stats s;
     for(std::size_t x=0;x<f.mass.size();++x){s.mass+=f.mass[x];
         Real a=f.velocity[3*x],b=f.velocity[3*x+1],c=f.velocity[3*x+2];s.speed=std::max(s.speed,std::sqrt(a*a+b*b+c*c));
+        Real speed=std::sqrt(a*a+b*b+c*c);
+        if(f.types[x]==Liquid)s.liquid_speed=std::max(s.liquid_speed,speed);
+        if(f.types[x]==Interface)s.interface_speed=std::max(s.interface_speed,speed);
         if(f.types[x]==Interface){++s.interfaces;Real e=f.mass[x]/f.density[x];s.min_fill=std::min(s.min_fill,e);s.max_fill=std::max(s.max_fill,e);}
     }return s;
 }
@@ -79,7 +102,7 @@ void run(Config c,const std::filesystem::path& path,bool check_only=false){
     if(!check_only){
         if(std::filesystem::exists(path)&&!std::filesystem::is_empty(path))throw std::runtime_error("Output directory must be empty: "+path.string());
         std::filesystem::create_directories(path);diagnostics.exceptions(std::ios::badbit|std::ios::failbit);diagnostics.open(path/"diagnostics.csv");
-        diagnostics<<"step,liquid_mass,relative_mass_error,max_speed,max_mach,interface_cells,min_raw_fraction,max_raw_fraction\n";
+        diagnostics<<"step,liquid_mass,relative_mass_error,max_speed,max_mach,interface_cells,min_raw_fraction,max_raw_fraction,max_liquid_speed,max_interface_speed\n";
         std::ofstream meta;meta.exceptions(std::ios::badbit|std::ios::failbit);meta.open(path/"run.txt");meta<<"scene="<<(c.dam?"dam":"tank")<<"\nsize="<<c.nx<<","<<c.ny<<","<<c.nz<<"\nsteps="<<c.steps<<"\noutput_every="<<c.output_every<<"\ntau="<<c.tau<<"\ngravity_z="<<c.gravity<<"\natmospheric_density=1\nsurface_tension=0\n";
     }
     for(int step=0;step<=c.steps;++step){
@@ -92,7 +115,7 @@ void run(Config c,const std::filesystem::path& path,bool check_only=false){
         if(!check_only){
             std::ostringstream name;name<<"surface_"<<std::setw(6)<<std::setfill('0')<<step<<".vti";
             write_vti(path/name.str(),c,f,step);frames.emplace_back(step,name.str());write_pvd(path/"flow.pvd",frames);
-            diagnostics<<std::setprecision(17)<<step<<','<<s.mass<<','<<err<<','<<s.speed<<','<<s.speed*std::sqrt(3.)<<','<<s.interfaces<<','<<s.min_fill<<','<<s.max_fill<<'\n';diagnostics.flush();
+            diagnostics<<std::setprecision(17)<<step<<','<<s.mass<<','<<err<<','<<s.speed<<','<<s.speed*std::sqrt(3.)<<','<<s.interfaces<<','<<s.min_fill<<','<<s.max_fill<<','<<s.liquid_speed<<','<<s.interface_speed<<'\n';diagnostics.flush();
         }
     }
     if(check_only&&c.dam){
@@ -118,7 +141,10 @@ int main(int argc,char** argv){try{
     if(!c.dam&&!gravity_given)c.gravity=0;
     c.validate();cudaDeviceProp device{};CUDA(cudaGetDeviceProperties(&device,0));std::cout<<"GPU: "<<device.name<<'\n';if(info)return 0;
     if(test){Config t;t.nx=t.ny=t.nz=12;t.dam=false;t.gravity=0;t.steps=100;t.output_every=10;run(t,"",true);
-        t.dam=true;t.gravity=-1e-4;t.steps=1000;run(t,"",true);std::cout<<"GPU surface checks: PASS\n";
+        t.dam=true;t.gravity=-1e-4;t.steps=1000;run(t,"",true);
+        // Regression for the former low-fill remnant Mach failure near 2100.
+        t.nx=t.ny=t.nz=32;t.tau=.8;t.gravity=-5e-5;t.steps=5000;t.output_every=500;
+        run(t,"",true);std::cout<<"GPU surface checks: PASS\n";
     }else run(c,path);
     return 0;
 }catch(const std::exception& e){std::cerr<<"Error: "<<e.what()<<'\n';return 1;}}

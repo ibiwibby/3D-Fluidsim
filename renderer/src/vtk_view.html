@@ -216,6 +216,13 @@ async function start(){
     el('opacity').value=2;
     time=first+.1*(last-first);
   }
+  if(DATA.fillField){
+    el('field').value='fill';time=first;
+    // The channel tracer integrator knows solids, not moving liquid occupancy.
+    // Do not display misleading particles in the gas of a free-surface run.
+    el('tracers').checked=false;
+    el('tracerLabel').hidden=el('travelLabel').hidden=true;
+  }
   if(DATA.label)document.querySelector('h1').textContent=DATA.label;
   if(DATA.closedEnds){
     time=first;el('adaptive').checked=false;

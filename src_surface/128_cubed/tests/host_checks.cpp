@@ -35,6 +35,33 @@ int main(){try{
     Config c;c.nx=c.ny=c.nz=12;c.dam=false;c.gravity=0;Host rest(c);Real initial=rest.mass();
     for(int s=0;s<100;++s){rest.step();rest.validate(true);require(std::abs(rest.mass()-initial)/initial<1e-12,"static mass");}
     std::cout<<"PASS: flat interface at rest, 100 steps\n";
+    {
+        // A small fringe outside the dam has interface neighbors but no bulk
+        // liquid neighbors. Its mass must return to the surface, not disappear.
+        Config cfg;cfg.nx=cfg.ny=cfg.nz=12;cfg.gravity=0;
+        Host fringe(cfg);int site=5+12*(6+12*3);
+        fringe.g.type[site]=Interface;fringe.g.mass[site]=.05;
+        Real before=fringe.mass();fringe.step();fringe.validate();
+        require(fringe.g.type[site]==Gas,"connected fringe not cleaned");
+        require(std::abs(fringe.mass()-before)<1e-10,"fringe cleanup lost mass");
+        Host isolated_fringe(cfg);site=9+12*(6+12*3);
+        isolated_fringe.g.type[site]=Interface;isolated_fringe.g.mass[site]=.05;
+        before=isolated_fringe.mass();isolated_fringe.step();isolated_fringe.validate();
+        require(isolated_fringe.g.type[site]==Interface,"isolated water deleted");
+        require(std::abs(isolated_fringe.mass()-before)<1e-10,"isolated mass lost");
+        Host crowded(cfg);int receiver=6+12*(6+12*3),left=receiver-1,right=receiver+1;
+        for(int x=0;x<crowded.g.n;++x){
+            crowded.g.type[x]=crowded.g.planned[x]=Gas;
+            crowded.g.mass[x]=crowded.g.mass_next[x]=0;crowded.g.rho[x]=1;
+        }
+        crowded.g.type[receiver]=crowded.g.planned[receiver]=Interface;
+        crowded.g.mass[receiver]=crowded.g.mass_next[receiver]=1;
+        for(int x:{left,right}){crowded.g.type[x]=Interface;crowded.g.mass[x]=crowded.g.mass_next[x]=.2;}
+        before=crowded.mass();crowded.pass(excess);crowded.pass(finalize);
+        require(crowded.g.type[left]==Interface&&crowded.g.type[right]==Interface,"unsafe cleanup not deferred");
+        require(crowded.g.mass[receiver]==1&&std::abs(crowded.mass()-before)<1e-12,"shared recipient overfilled");
+        std::cout<<"PASS: conservative fringe cleanup and isolated-cell retention\n";
+    }
     c.dam=true;c.gravity=-1e-4;Host dam(c);initial=dam.mass();std::vector<int> original(dam.g.type,dam.g.type+dam.g.n);int changes=0;
     for(int s=0;s<1000;++s){dam.step();dam.validate();require(std::abs(dam.mass()-initial)/initial<1e-10,"dam mass");}
     for(int x=0;x<dam.g.n;++x)changes+=dam.g.type[x]!=original[x];require(changes>0,"no interface motion");

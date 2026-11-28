@@ -1,5 +1,9 @@
 # CUDA D3Q19 free-surface checkpoint
 
+Interface-remnant cleanup, regression results, limitations, and rerun commands
+are documented in [cleanup_notes.md](cleanup_notes.md). Rebuild before rerunning;
+previous VTI recordings do not change when the source is fixed.
+
 Independent, experimental single-phase free-surface solver. Default: a 32³ closed tank, a water block on one side, fixed-pressure atmosphere, downward gravity, and no obstacle. The existing `../src_3D` is unchanged. Read [change.md](change.md) for the conceptual explanation.
 
 ## Build and run

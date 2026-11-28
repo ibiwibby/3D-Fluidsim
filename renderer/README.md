@@ -21,6 +21,8 @@ Use Play/Pause and the time slider; drag to orbit and scroll to zoom. Choose
 volume or slice, density or speed, and optionally arrows or flow tracers.
 Tracer travel defaults to **10x exaggeration**; choose 1x for actual lattice
 velocities. Playback loops, and adaptive colors can emphasize tiny residuals.
+With `--fill-field`, the viewer starts on Liquid surface at step zero and hides
+channel tracers, whose integrator does not track the moving water/gas boundary.
 
 ## New GPU recordings
 
