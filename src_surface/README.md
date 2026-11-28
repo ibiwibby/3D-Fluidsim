@@ -70,3 +70,18 @@ make -C src_surface host-check
 Local checks cover lattice and forcing moments, a 100-step stationary flat interface, a 1,000-step 12³ gravity-driven case with type transitions, the default 1,000-step 32³ dam case, simultaneous fill/empty conservation, and VTI/PVD contents. These host checks cannot detect CUDA compiler or device-specific issues.
 
 `--check` executes a 12³ static-surface regression and a gravity-driven regression on the GPU. `memcheck` runs those through Compute Sanitizer. CUDA is unavailable in the local development environment, so those GPU checks must be run on TACC before relying on the solver. Quantitative hydrostatic/dam-break validation, grid convergence, and GPU performance measurements remain future work. No surface tension, air dynamics, inflow/outflow, or obstacle is included yet.
+
+## Separate 128³ version
+
+This directory retains the original 32³ defaults: 1,000 steps, a snapshot every
+20 steps, gravity -1e-5, and output in `results/surface/`.
+
+The refined version is preserved independently in [128_cubed/](128_cubed/README.md):
+128³, 16,000 steps, a snapshot every 1,600 steps (11 snapshots), gravity
+-1.5625e-7, and output in `results/surface128/`. From the repository root:
+
+```sh
+make -C src_surface/128_cubed run CUDA_ARCH=sm_80
+```
+
+Each version has its own source, Makefile, tests, and build directory.
