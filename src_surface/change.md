@@ -56,3 +56,7 @@ CUDA compilation, device execution, and Compute Sanitizer checks still need to r
 - Schwarzmeier and Rüde, [Analysis and comparison of boundary condition variants in the free-surface lattice Boltzmann method](https://arxiv.org/abs/2207.13962): pressure reconstruction choices and their limitations.
 - Schwarzmeier and Rüde, [Comparison of refilling schemes in the free-surface lattice Boltzmann method](https://arxiv.org/abs/2207.14496): initialization of newly activated fluid locations.
 - Guo, Zheng, and Shi, [Discrete lattice effects on the forcing term in the lattice Boltzmann method](https://doi.org/10.1103/PhysRevE.65.046308): body-force integration.
+
+## Separate higher-resolution variant
+
+This folder retains the original 32³ scene and run settings. The 128³ refinement, including its weaker gravity, longer run, and 11 saved frames, is preserved separately in `128_cubed/`. See [its conceptual notes](128_cubed/change.md) for the scaling changes.
