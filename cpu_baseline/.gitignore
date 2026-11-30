@@ -1,0 +1,8 @@
+build/
+results/demo/*.vtk
+results/demo/*.pvd
+results/demo/*.series
+results/demo/slices.csv
+.venv/
+__pycache__/
+tools/paraview_repair/*.exe

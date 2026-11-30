@@ -1,0 +1,2 @@
+n,steps,warmup,repeat,threads,tau,seconds,ms_per_step,mlups,population_mib,mass_error,energy,initial
+8,20,10,0,1,0.8,0.0008601,0.043005,11.905592373,0.2109375,-1.43678471898e-15,8.60980516556e-08,vortex
