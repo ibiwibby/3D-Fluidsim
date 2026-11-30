@@ -336,6 +336,7 @@ public:
            <<','<<c.trt<<','<<c.move_droplets;
         if(c.opposing_dams||c.slide||c.spiral)out<<','<<c.scene_name();
         if(c.collision_offset)out<<','<<c.collision_offset;
+        if(c.emptying_priority)out<<",emptying-priority";
         return "surface-checkpoint-v1 " + out.str();
     }
     template<class T>
@@ -650,6 +651,7 @@ void run(Config c,const std::filesystem::path& path,bool check_only=false,bool s
         if(c.slide)meta<<"drain_x="<<c.drain_x()<<"\ndrain_radius="<<c.drain_radius()<<'\n';
         if(c.spiral)meta<<"spiral_turns=2\nfeed=gravity_reservoir\n";
         if(c.collision_offset)meta<<"collision_offset="<<c.collision_offset<<'\n';
+        if(c.emptying_priority)meta<<"emptying_priority=1\n";
         if(c.pillar)meta<<"obstacle=square_pillar\nobstacle_boundary=no_slip\npillar_x="<<c.pillar_x()<<"\npillar_gap="<<c.pillar_gap<<"\nreservoir_end="<<c.reservoir_end()<<'\n';
         meta<<"collision="<<(c.trt?"TRT":"BGK")<<"\n";
         if(c.reconstruct_wall_gas){
@@ -904,13 +906,14 @@ int main(int argc,char** argv){try{
         else if(arg=="--allow-one-spray-cell")c.allow_one_spray_cell=true;
         else if(arg=="--move-droplets")c.move_droplets=true;
         else if(arg=="--trt")c.trt=true;
+        else if(arg=="--emptying-priority")c.emptying_priority=true;
         else if(arg=="--pillar")c.pillar=true;
         else if(arg=="--reconstruct-wall-gas")c.reconstruct_wall_gas=true;
         else if(arg=="--slip-walls")c.slip_walls=true;
         else if(arg=="--steps")c.steps=integer();else if(arg=="--output-every")c.output_every=integer();
         else if(arg=="--gravity"){c.gravity=real();gravity_given=true;}else if(arg=="--tau")c.tau=real();else if(arg=="--output")path=value();
         else if(arg=="--check")test=true;else if(arg=="--device-info")info=true;
-        else if(arg=="--help"){std::cout<<"surface [--tank|--dam|--waterfall|--collision|--slide|--spiral] [--size N] [--collision-offset N] [--length NX] [--height NZ] [--fill-height N] [--ledge-length N] [--ledge-drop N] [--side-gap N] [--slip-walls] [--reconstruct-wall-gas] [--pillar] [--pillar-gap N] [--steps N] [--output-every N] [--gravity negative_gz] [--tau T] [--mach-limit M] [--wall-spray-grace STEPS] [--merge-wall-spray] [--trt] [--output DIR] [--surface-only] [--checkpoint-step STEP] [--resume FILE] [--move-droplets] [--allow-one-spray-cell] [--repair-spray-fill] [--repair-connected-fill]\n--length and --height override x and z. Waterfall starts on a ledge halfway up the tank. Use --ledge-length to extend the ledge and --ledge-drop to slope the dry extension. --collision releases two mirrored dams. --slide extends the ramp to a drain over a closed basin. --spiral uses a two-turn flume with a top reservoir and side spillway. --side-gap adds dry cells along both sides of the initial dam. --tank defaults to no gravity; other scenes use -1e-5. --check runs GPU regressions. --device-info\n";return 0;}
+        else if(arg=="--help"){std::cout<<"surface [--tank|--dam|--waterfall|--collision|--slide|--spiral] [--size N] [--collision-offset N] [--length NX] [--height NZ] [--fill-height N] [--ledge-length N] [--ledge-drop N] [--side-gap N] [--slip-walls] [--reconstruct-wall-gas] [--pillar] [--pillar-gap N] [--steps N] [--output-every N] [--gravity negative_gz] [--tau T] [--mach-limit M] [--wall-spray-grace STEPS] [--merge-wall-spray] [--trt] [--emptying-priority] [--output DIR] [--surface-only] [--checkpoint-step STEP] [--resume FILE] [--move-droplets] [--allow-one-spray-cell] [--repair-spray-fill] [--repair-connected-fill]\n--length and --height override x and z. Waterfall starts on a ledge halfway up the tank. Use --ledge-length to extend the ledge and --ledge-drop to slope the dry extension. --collision releases two mirrored dams. --slide extends the ramp to a drain over a closed basin. --spiral uses a two-turn flume with a top reservoir and side spillway. --side-gap adds dry cells along both sides of the initial dam. --tank defaults to no gravity; other scenes use -1e-5. --check runs GPU regressions. --device-info\n";return 0;}
         else throw std::invalid_argument("Unknown option: "+arg);
     }
     if(scene_flags>1)throw std::invalid_argument("Choose only one scene flag");

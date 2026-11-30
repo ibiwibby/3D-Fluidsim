@@ -179,24 +179,15 @@ HD inline void topology(int c,Grid g,Config cfg){
         bool emptying=g.type[b]==Interface&&g.proposal[b]==Gas;
         // Adjacent fill and empty proposals cannot both convert. Keep the
         // less out-of-bounds cell as interface, breaking ties in favor of fill.
-        if(t==Interface&&p==Gas&&filling)
+        if(!cfg.emptying_priority&&t==Interface&&p==Gas&&filling)
             filling=g.mass_next[b]/g.rho[b]-1>=-g.mass_next[c]/g.rho[c];
-        if(t==Interface&&p==Liquid&&emptying)
+        if(!cfg.emptying_priority&&t==Interface&&p==Liquid&&emptying)
             emptying=-g.mass_next[b]/g.rho[b]>g.mass_next[c]/g.rho[c]-1;
         filled|=filling;
         emptied|=emptying;
     }
-    /*Temporary replacement
     if((t==Gas&&filled)||(t==Liquid&&emptied)
-       ||(t==Interface&&((p==Liquid&&emptied)||(p==Gas&&filled))))p=Interface;*/
-
-    // Give emptying priority over filling to prevent mutual cancellation.
-    if ((t == Gas && filled)
-        || (t == Liquid && emptied)
-        || (t == Interface && p == Liquid && emptied)) {
-        p = Interface;
-    }
-    
+       ||(t==Interface&&((p==Liquid&&emptied)||(!cfg.emptying_priority&&p==Gas&&filled))))p=Interface;
     g.planned[c]=p;
 }
 HD inline void refill(int c,Grid g,Config cfg){

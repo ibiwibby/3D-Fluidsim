@@ -8,6 +8,8 @@ Independent, experimental single-phase free-surface solver. Default: a 32³ clos
 
 The free-surface demos share one executable. [config.hpp](include/config.hpp) contains the run settings, [scene.hpp](include/scene.hpp) defines solid geometry and initial water placement, [model.hpp](include/model.hpp) implements the numerical stages, and [output.hpp](include/output.hpp) writes the recordings. Select the setup with `--dam`, `--waterfall`, `--collision`, `--slide`, or `--spiral`. Use `--collision-offset` to shift the opposing blocks sideways. The spiral has two descending turns, a gravity-fed top reservoir, and an overflow into the closed basin. See the [demo index and replay commands](../results/README.md).
 
+`--emptying-priority` selects the experimental topology rule associated with the upstream `surface32_priority_*` recordings. The presentation demos use the default rule, which compares the size of opposing fill and empty proposals.
+
 ## Build and run
 
 From the repository root on an A100 (with CUDA/nvcc loaded):

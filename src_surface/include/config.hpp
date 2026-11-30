@@ -15,6 +15,7 @@ struct Config {
     Real tau=1.0,gravity=-1e-5,mach_limit=.1;
     bool dam=true,slip_walls=false,reconstruct_wall_gas=false,waterfall=false,pillar=false,trt=false,move_droplets=false,allow_one_spray_cell=false,repair_spray_fill=false,repair_connected_fill=false,merge_wall_spray=false;
     bool opposing_dams=false,slide=false,spiral=false;
+    bool emptying_priority=false;
     int collision_offset=0;
     HD int reservoir_end() const { return pillar&&nx>ny?ny/3:nx/3; }
     HD int pillar_width() const { return ny/5; }
