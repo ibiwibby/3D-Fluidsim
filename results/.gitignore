@@ -1,0 +1,12 @@
+# Local demo recordings and GPU restart files.
+/surface_slip_side_gap_11000_tuned/
+/waterfall_smooth_ramp_18000/
+/waterfall_refined_pillar/
+/waterfall_refined_5s/
+/waterfall_refined_8s_dense/
+/demo_slosh/
+/demo_collision/
+/demo_collision_offset/
+/demo_slide/
+/demo_spiral/
+/demo_spiral_rerun/

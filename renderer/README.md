@@ -12,10 +12,10 @@ From the repository root, with Python 3.10+:
 
 ```sh
 python -m pip install -r renderer/requirements.txt
-python renderer/src/import_vtk.py results/channel64_closed_3600379_20261120T235757Z/flow.pvd renderer/output/closed.html
+python renderer/src/import_vtk.py results/surface_cleanup/flow.pvd renderer/output/surface_cleanup.html --fill-field liquid_fraction
 ```
 
-Double-click `renderer/output/closed.html` to open in current Chrome or Edge.
+Double-click `renderer/output/surface_cleanup.html` to open in current Chrome or Edge.
 The generated HTML is self-contained and can be shared without Python or VTK.
 Use Play/Pause and the time slider; drag to orbit and scroll to zoom. Choose
 volume or slice, density or speed, and optionally arrows or flow tracers.

@@ -1,10 +1,12 @@
-# CUDA D3Q19 free-surface checkpoint
+# CUDA D3Q19 free-surface solver
 
 Interface-remnant cleanup, regression results, limitations, and rerun commands
 are documented in [cleanup_notes.md](cleanup_notes.md). Rebuild before rerunning;
 previous VTI recordings do not change when the source is fixed.
 
 Independent, experimental single-phase free-surface solver. Default: a 32³ closed tank, a water block on one side, fixed-pressure atmosphere, downward gravity, and no obstacle. The existing `../src_3D` is unchanged. Read [change.md](change.md) for the conceptual explanation.
+
+The free-surface demos share one executable. [config.hpp](include/config.hpp) contains the run settings, [scene.hpp](include/scene.hpp) defines solid geometry and initial water placement, [model.hpp](include/model.hpp) implements the numerical stages, and [output.hpp](include/output.hpp) writes the recordings. Select the setup with `--dam`, `--waterfall`, `--collision`, `--slide`, or `--spiral`. Use `--collision-offset` to shift the opposing blocks sideways. The spiral has two descending turns, a gravity-fed top reservoir, and an overflow into the closed basin. See the [demo index and replay commands](../results/README.md).
 
 ## Build and run
 

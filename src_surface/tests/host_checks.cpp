@@ -101,6 +101,28 @@ int main(){try{
     for(int x=0;x<forward.g.n;++x){require(forward.g.type[x]==reverse.g.type[x]&&forward.g.mass[x]==reverse.g.mass[x],"traversal-dependent interface");
         for(int i=0;i<Q;++i)require(forward.g.f[forward.g.at(i,x)]==reverse.g.f[reverse.g.at(i,x)],"traversal-dependent populations");}
     std::cout<<"PASS: deferred conversion and traversal-order independence\n";
+    Config collision;collision.nx=64;collision.opposing_dams=true;
+    const int row=collision.nx*(collision.ny/2+collision.ny);
+    for(int x=0;x<collision.nx;++x)
+        require(occupied(row+x,collision)==occupied(row+collision.nx-1-x,collision),"Opposing reservoirs are asymmetric");
+    require(occupied(row+1,collision)&&!occupied(row+collision.nx/2,collision),"Opposing reservoirs are not separated");
+    Config slide;slide.nx=112;slide.ny=48;slide.nz=64;slide.waterfall=slide.slide=true;
+    slide.ledge_length=72;slide.ledge_drop=12;slide.validate();
+    const int drain=slide.drain_x()+slide.nx*(slide.ny/2+slide.ny*slide.ledge_top(slide.drain_x()));
+    require(!solid_type(drain,slide)&&solid_type(drain+slide.drain_radius()+1,slide)==2,"Slide deck or drain geometry is incorrect");
+    require(!occupied(drain-slide.nx*slide.ny,slide),"Catch basin should start dry");
+    Config spiral;spiral.nx=spiral.ny=80;spiral.nz=96;spiral.spiral=true;spiral.validate();
+    auto flume=SpiralSite{25,.6,0};
+    require(flume.floor(spiral,0)>flume.floor(spiral,1),"Spiral turns are not vertically separated");
+    for(int turn=0;turn<2;++turn){
+        flume.z=flume.floor(spiral,turn);
+        require(spiral_solid(flume,spiral),"Spiral has a gap in its floor");
+        ++flume.z;
+        require(!spiral_solid(flume,spiral),"Spiral channel is blocked");
+    }
+    auto spill=SpiralSite{32,.855,0};
+    spill.z=spill.floor(spiral,0)+2;
+    require(!spiral_solid(spill,spiral),"Spiral spillway is blocked");
     Fields f;const int n=c.cells();f.density.resize(n,1);f.velocity.resize(3*n);f.fraction.resize(n,.5);f.mass.resize(n,.5);f.types.resize(n,Interface);f.solid.resize(n,0);
     for(int x=0;x<n;++x){f.velocity[3*x]=x;f.velocity[3*x+1]=2*x;f.velocity[3*x+2]=-x;}
     write_vti("build/host/sample.vti",c,f,7);write_pvd("build/host/sample.pvd",{{7,"sample.vti"}});

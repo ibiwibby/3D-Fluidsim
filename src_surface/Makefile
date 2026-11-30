@@ -15,7 +15,7 @@ OUTPUT_EVERY ?= 20
 OUTPUT ?= ../results/surface
 .PHONY: all run tank check host-check dam-regression memcheck clean
 all: $(TARGET)
-$(TARGET): main.cu include/model.hpp include/output.hpp
+$(TARGET): main.cu include/config.hpp include/scene.hpp include/model.hpp include/output.hpp
 	@mkdir -p $(BUILD)
 	$(NVCC) $(FLAGS) main.cu -o $@
 run: $(TARGET)

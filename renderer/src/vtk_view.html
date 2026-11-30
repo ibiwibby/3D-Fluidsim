@@ -38,6 +38,7 @@ footer{display:flex;gap:20px;justify-content:space-between;flex-wrap:wrap}
 <input id="slice" type="range" min="0" max="100" value="50" aria-label="Slice position">
 <label><input id="vectors" type="checkbox">Velocity arrows</label>
 <label id="solidLabel" hidden><input id="solids" type="checkbox" checked>Walls & obstacle</label>
+<label id="smoothLabel" hidden><input id="smoothSurface" type="checkbox">Smooth surface</label>
 <label id="tracerLabel" hidden><input id="tracers" type="checkbox" checked>Flow tracers</label>
 <label id="travelLabel" hidden>Tracer travel <select id="tracerRate"><option value="1">1×</option><option value="5">5×</option><option selected value="10">10×</option></select></label>
 <label><input id="adaptive" type="checkbox" checked>Scale colors per frame</label>
@@ -59,10 +60,17 @@ footer{display:flex;gap:20px;justify-content:space-between;flex-wrap:wrap}
 const DATA=/* DATA */;
 const el=id=>document.getElementById(id);
 
-async function decode(s){
-  const bytes=Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function decode(s,ArrayType=Float32Array){
+  let bytes;
+  if(typeof Uint8Array.fromBase64==='function'){
+    bytes=Uint8Array.fromBase64(s);
+  }else{
+    const binary=atob(s);
+    bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  }
   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
-  return new Float32Array(await new Response(stream).arrayBuffer());
+  return new ArrayType(await new Response(stream).arrayBuffer());
 }
 
 async function start(){
@@ -72,10 +80,21 @@ async function start(){
     if(!solidCache.has(s))solidCache.set(s,decode(s));
     return solidCache.get(s);
   }
-  const frames=await Promise.all(DATA.frames.map(async f=>({
-    time:f.time,density:await decode(f.density),velocity:await decode(f.velocity),
-    fill:f.fill?await decode(f.fill):null,solid:await decodeSolid(f.solid)
-  })));
+  const frames=[];
+  const fieldsAt=async f=>({density:await decode(f.density),velocity:await decode(f.velocity)});
+  async function decodeFill(data){
+    if(!data)return null;
+    if(DATA.fillBytes)return decode(data,Uint8Array);
+    const fill=await decode(data);
+    return DATA.stepSeconds?Uint8Array.from(fill,value=>Math.round(value*255)):fill;
+  }
+  // Decompress in batches so long recordings do not allocate every temporary buffer at once.
+  for(let i=0;i<DATA.frames.length;i+=8){
+    frames.push(...await Promise.all(DATA.frames.slice(i,i+8).map(async f=>({
+      time:f.time,fill:DATA.fillBytes?null:await decodeFill(f.fill),solid:await decodeSolid(DATA.solidMasks?.[f.solidIndex]??f.solid),
+      ...(DATA.fillField?{}:await fieldsAt(f))
+    }))));
+  }
   const {shape,spacing}=DATA.grid,[nx,ny,nz]=shape;
   const size=shape.map((n,i)=>(n-1)*spacing[i]),span=Math.max(...size);
   const canvas=el('view'),renderer=new THREE.WebGLRenderer({canvas,antialias:true});
@@ -84,7 +103,8 @@ async function start(){
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x0e2531);
   const camera=new THREE.PerspectiveCamera(42,1,span/1000,span*30);
   const box=new THREE.BoxGeometry(size[0],size[2],size[1]);
-  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(box),new THREE.LineBasicMaterial({color:0x557887})));
+  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(box),new THREE.LineBasicMaterial({
+    color:DATA.fillField?0x45626e:0x557887})));
   box.dispose();
   scene.add(new THREE.HemisphereLight(0xe6faff,0x30526b,2));
   const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(span,span*2,span);scene.add(sun);
@@ -113,29 +133,80 @@ async function start(){
   solidTexture.minFilter=solidTexture.magFilter=THREE.NearestFilter;
   solidTexture.unpackAlignment=1;solidTexture.needsUpdate=true;
   const solidGroup=new THREE.Group();scene.add(solidGroup);
+  const rampColor=DATA.scene==='spiral'?0x344959:DATA.drainDeck?0x708692:0xc5a071;
+  let rampMesh=null,metalEnvironment=null;
+  if(DATA.ramp){
+    const {height,end,drop}=DATA.ramp;
+    const x=cell=>cell*spacing[0]-size[0]/2;
+    const y=cell=>cell*spacing[2]-size[2]/2;
+    const top=y(height+.5),bottom=y(height-.5),dropWorld=drop*spacing[2];
+    const anchor=x(DATA.ramp.anchor??Math.floor(nx/3)),lip=x(end),right=x(end+.5);
+    const profile=new THREE.Shape();
+    profile.moveTo(x(.5),top);profile.lineTo(anchor,top);profile.lineTo(lip,top-dropWorld);
+    profile.lineTo(right,top-dropWorld);profile.lineTo(right,bottom-dropWorld);
+    profile.lineTo(lip,bottom-dropWorld);profile.lineTo(anchor,bottom);profile.lineTo(x(.5),bottom);
+    profile.closePath();
+    rampMesh=new THREE.Mesh(new THREE.ExtrudeGeometry(profile,{depth:size[1]-spacing[1],bevelEnabled:false}),
+      new THREE.MeshStandardMaterial({color:rampColor,roughness:.45}));
+    rampMesh.position.z=-(size[1]-spacing[1])/2;
+    scene.add(rampMesh);
+  }
   let solidFrame=null;
+  function drawSpiral(mask){
+    const dimensions=[nx,ny,nz],stride=[1,nx,nx*ny];
+    const decks=[],sides=[];
+    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]];
+    const front=[0,2,1,0,3,2],back=[0,1,2,0,2,3];
+    for(let c=0;c<mask.length;c++){
+      if(mask[c]!==2)continue;
+      const grid=[c%nx,Math.floor(c/nx)%ny,Math.floor(c/(nx*ny))];
+      for(let d=0;d<3;d++)for(const sign of [-1,1]){
+        const neighbor=grid[d]+sign;
+        if(neighbor>=0&&neighbor<dimensions[d]&&mask[c+sign*stride[d]]===2)continue;
+        const vertices=d===2?decks:sides;
+        for(const index of (sign===1?front:back)){
+          const [u,v]=corners[index],p=grid.slice();
+          p[d]+=.5*sign;p[(d+1)%3]+=.5*u;p[(d+2)%3]+=.5*v;
+          vertices.push(p[0]*spacing[0]-size[0]/2,p[2]*spacing[2]-size[2]/2,p[1]*spacing[1]-size[1]/2);
+        }
+      }
+    }
+    for(const [positions,transparent] of [[decks,false],[sides,true]]){
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+      geometry.computeVertexNormals();
+      const material=new THREE.MeshStandardMaterial({color:rampColor,roughness:.55,transparent,
+        opacity:transparent?.18:1,depthWrite:!transparent});
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.userData.solidType=2;solidGroup.add(mesh);
+    }
+  }
   function updateSolids(mask){
     if(mask===solidFrame)return;
     solidFrame=mask;
     for(const child of [...solidGroup.children]){
-      solidGroup.remove(child);child.geometry.dispose();child.material.dispose();child.dispose();
+      solidGroup.remove(child);child.geometry.dispose();child.material.dispose();child.dispose?.();
     }
     solidBytes.fill(0);
     if(mask){
       const matrix=new THREE.Matrix4();
-      for(let type=1;type<=2;type++){
-        let count=0;for(const v of mask)if(v===type)count++;
+      for(let type=1;type<=3;type++){
+        if(type===2&&DATA.scene==='spiral'){drawSpiral(mask);continue;}
+        const visibleCell=c=>mask[c]===type&&
+          (type!==2||!rampMesh||(DATA.drainDeck&&c%nx>DATA.ramp.end));
+        let count=0;for(let c=0;c<mask.length;c++)if(visibleCell(c))count++;
         if(!count)continue;
-        const material=new THREE.MeshStandardMaterial({color:type===1?0x87bcc9:0xc5a071,
+        const material=new THREE.MeshStandardMaterial({color:type===1?0x87bcc9:type===3?0x99a5af:rampColor,metalness:type===3?.78:0,
+          envMap:type===3?metalEnvironment:null,
           transparent:type===1,opacity:type===1?.045:1,depthWrite:type!==1,roughness:.45});
         const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(spacing[0],spacing[2],spacing[1]),material,count);
         let index=0;
-        for(let c=0;c<mask.length;c++)if(mask[c]===type){
+        for(let c=0;c<mask.length;c++)if(visibleCell(c)){
           const x=c%nx,y=Math.floor(c/nx)%ny,z=Math.floor(c/(nx*ny));
           const p=position(x,y,z);matrix.makeTranslation(p.x,p.y,p.z);
           mesh.setMatrixAt(index++,matrix);
         }
-        mesh.instanceMatrix.needsUpdate=true;solidGroup.add(mesh);
+        mesh.userData.solidType=type;mesh.instanceMatrix.needsUpdate=true;solidGroup.add(mesh);
       }
       for(let c=0;c<mask.length;c++)solidBytes[c]=mask[c];
     }
@@ -146,7 +217,7 @@ async function start(){
     uniforms:{
       field:{value:volumeTexture},halfSize:{value:new THREE.Vector3(size[0]/2,size[2]/2,size[1]/2)},
       grid:{value:new THREE.Vector3(nx,ny,nz)},limits:{value:new THREE.Vector2(0,1)},
-      reference:{value:1},strength:{value:8},stepSize:{value:span/192},
+      reference:{value:1},strength:{value:8},stepSize:{value:span/Math.min(192,1.25*Math.max(nx,ny,nz))},
       solidField:{value:solidTexture},showSolids:{value:true}
     },
     vertexShader:`out vec3 world;
@@ -175,6 +246,7 @@ async function start(){
           vec3 uv=p.xzy;
           uv=(uv*(grid-1.)+.5)/grid;
           float solid=texture(solidField,uv).r*255.;
+          if(solid>3.5)continue;
           if(solid>1.5&&showSolids)break;
           if(solid>.5)continue;
           float value=mix(limits.x,limits.y,texture(field,uv).r);
@@ -195,21 +267,94 @@ async function start(){
   const tracers=DATA.hasSolids?new VelocityTracers(THREE,shape,spacing):null;
   if(tracers){scene.add(tracers.group);tracers.group.renderOrder=1;tracers.reset(frames[0].solid);}
 
-  let surface=null;
+  let surface=null,tankFloor=null,surfaceTime=null,surfaceSmoothed=false,smoothInput=null;
   if(DATA.fillField){
-    const cubes=[];
-    for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++)cubes.push(x+nx*(y+ny*z));
-    surface=new VolumeReplay({meta:{nx,ny,nz},steps:[0]},new Int32Array(cubes),
+    const reflectionScene=new THREE.Scene();
+    reflectionScene.background=new THREE.Color(0x182f3d);
+    for(const [x,z,width,strength,tint] of [[-.22,.16,.42,3.4,0xfff1df],[.38,-.3,.16,1.6,0xb6e9ff]]){
+      const panel=new THREE.Mesh(new THREE.PlaneGeometry(width*span,1.35*span),
+        new THREE.MeshBasicMaterial({color:new THREE.Color(tint).multiplyScalar(strength),side:THREE.DoubleSide}));
+      panel.rotation.x=-Math.PI/2;panel.rotation.z=.35;panel.position.set(x*span,.4*span,z*span);
+      reflectionScene.add(panel);
+    }
+    const pmrem=new THREE.PMREMGenerator(renderer);
+    const reflections=pmrem.fromScene(reflectionScene,0,span*.001,span*4);
+    metalEnvironment=reflections.texture;
+    pmrem.dispose();
+    for(const panel of reflectionScene.children){panel.geometry.dispose();panel.material.dispose();}
+    let minX=0,minY=0,minZ=0,maxX=nx-1,maxY=ny-1,maxZ=nz-1;
+    if(!DATA.surfaceCubeDeltas&&DATA.surfaceBounds){
+      const [lower,upper]=DATA.surfaceBounds;
+      minX=Math.max(0,lower[0]-2);minY=Math.max(0,lower[1]-2);minZ=Math.max(0,lower[2]-2);
+      maxX=Math.min(nx-1,upper[0]+2);maxY=Math.min(ny-1,upper[1]+2);maxZ=Math.min(nz-1,upper[2]+2);
+    }else if(!DATA.surfaceCubeDeltas&&DATA.stepSeconds&&!DATA.fillBytes){
+      // Leave room around every occupied cell for surface extraction and smoothing.
+      minX=nx;minY=ny;minZ=nz;maxX=0;maxY=0;maxZ=0;
+      for(const {fill} of frames)for(let c=0;c<fill.length;c++){
+        if(fill[c]<128)continue;
+        const x=c%nx,y=Math.floor(c/nx)%ny,z=Math.floor(c/(nx*ny));
+        minX=Math.min(minX,x);minY=Math.min(minY,y);minZ=Math.min(minZ,z);
+        maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
+      }
+      minX=Math.max(0,minX-2);minY=Math.max(0,minY-2);minZ=Math.max(0,minZ-2);
+      maxX=Math.min(nx-1,maxX+2);maxY=Math.min(ny-1,maxY+2);maxZ=Math.min(nz-1,maxZ+2);
+    }
+    let cubes;
+    if(DATA.surfaceCubeDeltas){
+      cubes=await decode(DATA.surfaceCubeDeltas,Int32Array);
+      for(let i=1;i<cubes.length;i++)cubes[i]+=cubes[i-1];
+    }else{
+      const count=Math.max(0,maxX-minX)*Math.max(0,maxY-minY)*Math.max(0,maxZ-minZ);
+      cubes=new Int32Array(count);
+      let index=0;
+      for(let z=minZ;z<maxZ;z++)for(let y=minY;y<maxY;y++)for(let x=minX;x<maxX;x++)
+        cubes[index++]=x+nx*(y+ny*z);
+    }
+    surface=new VolumeReplay({meta:{nx,ny,nz,fullField:true,compactVertices:Boolean(DATA.surfaceCubeDeltas)},steps:[0]},cubes,
       new Uint8Array(nx*ny*nz),new Int16Array(),new Int16Array(),
-      new THREE.MeshPhysicalMaterial({color:0x72c5d6,roughness:.13,metalness:.05,transparent:true,opacity:.8}));
+      new THREE.MeshPhysicalMaterial({color:DATA.scene==='spiral'?0xc8f5ff:0xf1ffff,roughness:.075,ior:1.333,
+        envMap:reflections.texture,envMapIntensity:1.45,transmission:1,
+        thickness:span*(DATA.waterfall?.045:.075),attenuationColor:0x68c8d6,attenuationDistance:span*.38}));
     surface.mesh.scale.set(spacing[0],spacing[2],spacing[1]);
     surface.mesh.position.y=-size[2]/2;scene.add(surface.mesh);
+    // The tank floor provides scale and a pattern for the water to refract.
+    tankFloor=new THREE.Group();
+    tankFloor.position.y=-size[2]/2;
+    const base=new THREE.Mesh(new THREE.PlaneGeometry(size[0],size[1]),
+      new THREE.MeshStandardMaterial({color:0x436966,roughness:.85}));
+    base.rotation.x=-Math.PI/2;tankFloor.add(base);
+    const grid=new THREE.GridHelper(1,16,0x37565b,0x37565b);
+    grid.scale.set(size[0],1,size[1]);grid.position.y=span*.001;tankFloor.add(grid);
+    scene.add(tankFloor);
     el('field').add(new Option('Liquid surface','fill'));
     el('field').value='fill';
   }
 
-  let theta=.65,phi=.85,zoom=1,drag=null,playing=true,time=frames[0].time,previous=0,dirty=true;
+  const initialPhi=DATA.scene==='spiral'?.88:DATA.drainDeck?1.22:DATA.waterfall||DATA.scene==='collision'?1.07:.85;
+  const closeView=DATA.drainDeck||DATA.scene==='collision'||DATA.scene==='dam';
+  const initialZoom=DATA.pillar?.72:DATA.scene==='spiral'?.73:closeView?.61:1;
+  const focusCell=DATA.pillarX===undefined?(DATA.ramp?.end??0)+6:(DATA.ramp.end+DATA.pillarX+6)/2;
+  const focusX=DATA.pillar&&DATA.ramp?focusCell*spacing[0]-size[0]/2:0;
+  const initialTheta=DATA.scene==='spiral'?2.2:.65;
+  let theta=initialTheta,phi=initialPhi,zoom=initialZoom,drag=null,playing=true,time=frames[0].time,previous=0,dirty=true;
   const first=time,last=frames[frames.length-1].time;
+  const gates=new THREE.Group();
+  const gateDuration=.6;
+  let gateElapsed=0,gateHeight=0;
+  if(DATA.releaseGate){
+    const {height,width,locations}=DATA.releaseGate;
+    gateHeight=height*spacing[2];
+    const panel=new THREE.BoxGeometry(.45*spacing[0],gateHeight,width*spacing[1]);
+    const steel=new THREE.MeshStandardMaterial({color:0x9caeb9,metalness:.38,roughness:.42});
+    for(const [x,y] of locations){
+      const gate=new THREE.Mesh(panel,steel);
+      gate.position.copy(position(x,y,.5+height/2));
+      gates.add(gate);
+    }
+    scene.add(gates);
+  }
+  const playbackSeconds=DATA.playbackSeconds??(DATA.damBreak?3:10);
+  if(DATA.stepSeconds)el("rate").prepend(new Option("0.25×","0.25"));
   if(DATA.hasSolids){
     el('solidLabel').hidden=false;el('field').value='speed';el('vectors').checked=false;
     el('tracerLabel').hidden=el('travelLabel').hidden=false;
@@ -218,6 +363,16 @@ async function start(){
   }
   if(DATA.fillField){
     el('field').value='fill';time=first;
+    if(!DATA.surfaceOnly){
+      el('mode').value='slice';
+      el('plane').value='y';
+    }
+    if(DATA.surfaceOnly){
+      for(const id of ['field','mode','plane','vectors','adaptive'])el(id).closest('label').hidden=true;
+      el('slice').hidden=true;
+    }
+    playing=false;el('play').textContent='Play';
+    el('solids').checked=false;
     // The channel tracer integrator knows solids, not moving liquid occupancy.
     // Do not display misleading particles in the gas of a free-surface run.
     el('tracers').checked=false;
@@ -244,28 +399,126 @@ async function start(){
   function position(x,y,z){
     return new THREE.Vector3(x*spacing[0]-size[0]/2,z*spacing[2]-size[2]/2,y*spacing[1]-size[1]/2);
   }
+  function frameCache(decodeFrame,ahead){
+    const ready=new Map(),loading=new Set();
+    let wanted=new Set(),error=null;
+    return {
+      get error(){return error;},
+      pair(k,j){
+        const order=[k,j];
+        for(let i=j+1;i<=Math.min(j+ahead,frames.length-1);i++)order.push(i);
+        if(k>0)order.push(k-1);
+        wanted=new Set(order);
+        for(const i of ready.keys())if(!wanted.has(i))ready.delete(i);
+        if(!error)for(const i of wanted){
+          if(loading.size>=4)break;
+          if(ready.has(i)||loading.has(i))continue;
+          loading.add(i);
+          decodeFrame(DATA.frames[i]).then(frame=>{
+            if(wanted.has(i))ready.set(i,frame);
+          }).catch(failure=>{error=failure;}).finally(()=>{loading.delete(i);dirty=true;});
+        }
+        return ready.has(k)&&ready.has(j)?[ready.get(k),ready.get(j)]:null;
+      }
+    };
+  }
+  const fillCache=DATA.fillBytes?frameCache(async f=>({fill:await decodeFill(f.fill)}),6):null;
+  const diagnosticCache=DATA.fillField&&!DATA.surfaceOnly?frameCache(fieldsAt,10):null;
+  let waitingForData=false;
+  function displayPair(cache,k,j){
+    const pair=cache?cache.pair(k,j):[frames[k],frames[j]];
+    waitingForData=!pair;
+    if(waitingForData){
+      el('status').textContent=cache.error?.message??'Loading field data…';
+      el('status').hidden=false;
+    }else{
+      el('status').hidden=true;
+    }
+    return pair;
+  }
+  function smoothFill(input,output,solid){
+    const layer=nx*ny;
+    for(let z=0,i=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++,i++){
+      if(solid?.[i]){output[i]=0;continue;}
+      // Skip solid neighbors so a filled cell is not diluted by the wall.
+      let sum=2*input[i],weight=2;
+      if(x>0&&!solid?.[i-1]){sum+=input[i-1];weight++;}
+      if(x+1<nx&&!solid?.[i+1]){sum+=input[i+1];weight++;}
+      if(y>0&&!solid?.[i-nx]){sum+=input[i-nx];weight++;}
+      if(y+1<ny&&!solid?.[i+nx]){sum+=input[i+nx];weight++;}
+      if(z>0&&!solid?.[i-layer]){sum+=input[i-layer];weight++;}
+      if(z+1<nz&&!solid?.[i+layer]){sum+=input[i+layer];weight++;}
+      const average=Math.round(sum/weight),wet=input[i]>=128;
+      if(wet){output[i]=average>=128?average:input[i];continue;}
+      // Close a one-cell pinhole only where water surrounds it in a plane.
+      const acrossX=x>0&&x+1<nx&&input[i-1]>=128&&input[i+1]>=128;
+      const acrossY=y>0&&y+1<ny&&input[i-nx]>=128&&input[i+nx]>=128;
+      const acrossZ=z>0&&z+1<nz&&input[i-layer]>=128&&input[i+layer]>=128;
+      const pinhole=Number(acrossX)+Number(acrossY)+Number(acrossZ)>=2;
+      output[i]=pinhole?Math.max(128,average):average<128?average:input[i];
+    }
+  }
   function update(tracerDt=0){
     let k=0;while(k<frames.length-2&&frames[k+1].time<time)k++;
-    const a=frames[k],b=frames[Math.min(k+1,frames.length-1)];
+    const j=Math.min(k+1,frames.length-1),a=frames[k],b=frames[j];
     const mix=b.time===a.time?0:(time-a.time)/(b.time-a.time);
-    const sample=(key,i)=>a[key][i]+mix*(b[key][i]-a[key][i]);
-    const mask=a.solid,fluid=c=>!mask||mask[c]===0;
+    const field=el('field').value,liquid=field==='fill';
+    const pair=displayPair(liquid?fillCache:diagnosticCache,k,j);
+    if(!pair)return;
+    const [left,right]=pair;
+    const liquidFields=!liquid&&DATA.fillField;
+    function sample(key,i){
+      if(liquidFields){
+        const c=key==='velocity'?Math.floor(i/3):i;
+        if(left.density[c]===0)return right[key][i];
+        if(right.density[c]===0)return left[key][i];
+      }
+      return left[key][i]+mix*(right[key][i]-left[key][i]);
+    }
+    const mask=a.solid,displayFrame=mix<.5?left:right;
+    const fluid=c=>(!mask||mask[c]===0)&&(!liquidFields||displayFrame.density[c]>0);
     updateSolids(mask);
     if(tracers){
       tracers.group.visible=el('tracers').checked;
       if(tracers.group.visible)tracers.advance(tracerDt*Number(el('tracerRate').value),sample,mask,DATA.ranges.speed[1]);
       canvas.dataset.tracerTravel=tracers.travel;
     }
-    solidGroup.visible=el('solids').checked;
-    volumeMaterial.uniforms.showSolids.value=el('solids').checked;
-    const field=el('field').value,liquid=field==='fill';
+    const showSolids=el('solids').checked;
+    for(const mesh of solidGroup.children){mesh.visible=showSolids||(DATA.waterfall&&liquid&&mesh.userData.solidType>=2);}
+    if(rampMesh)rampMesh.visible=liquid||showSolids;
+    volumeMaterial.uniforms.showSolids.value=showSolids;
     const volume=el('mode').value==='volume'&&!liquid;
     plane.visible=!liquid&&!volume;
     volumeMesh.visible=volume;el('mode').disabled=liquid;el('opacityLabel').hidden=!volume;
-    if(surface)surface.mesh.visible=liquid;
+    if(surface){surface.mesh.visible=liquid;tankFloor.visible=liquid;}
     arrows.visible=el('vectors').checked&&!liquid;
     el('plane').disabled=el('slice').disabled=liquid||(volume&&!el('vectors').checked);
     el('adaptive').disabled=liquid;
+    el('smoothLabel').hidden=!liquid;
+    el('step').textContent=DATA.stepSeconds?((time-first)*DATA.stepSeconds).toFixed(3)+' s':'t = '+time.toFixed(2);
+    el('seek').value=time;
+    el('key').hidden=liquid;
+    canvas.dataset.time=time;canvas.dataset.field=field;canvas.dataset.mode=liquid?'surface':el('mode').value;
+    if(liquid){
+      const smooth=el('smoothSurface').checked;
+      if(time!==surfaceTime||smooth!==surfaceSmoothed){
+        surface.key=-1;
+        if(DATA.surfaceCubeDeltas&&!smooth){
+          surface.update(0,0,{left:left.fill,right:right.fill,mix});
+        }else{
+          const samples=smooth?(smoothInput??=new Uint8Array(surface.samples.length)):surface.samples;
+          const fillScale=DATA.stepSeconds?1:255;
+          for(let c=0;c<samples.length;c++)samples[c]=Math.round(fillScale*sample('fill',c));
+          if(smooth)smoothFill(samples,surface.samples,mask);
+          surface.update(0,0);
+        }
+        surfaceTime=time;
+        surfaceSmoothed=smooth;
+      }
+      el('range').textContent=smooth?'Smoothed liquid surface (display only)':'Liquid fraction surface at 0.5';
+      el('description').textContent='Surface from '+DATA.fillField+' · Drag to orbit · Scroll to zoom';
+      return;
+    }
     const axis=el('plane').value;
     const dims=axis==='z'?[nx,ny,nz]:axis==='y'?[nx,nz,ny]:[ny,nz,nx];
     const slice=Math.round(Number(el('slice').value)/100*(dims[2]-1));
@@ -296,13 +549,16 @@ async function start(){
           full[c]=v;
           if(fluid(c)){minimum=Math.min(minimum,v);maximum=Math.max(maximum,v);}
         }
-        if(el('adaptive').checked){lo=minimum;hi=maximum;}
+        if(el('adaptive').checked&&Number.isFinite(minimum)){lo=minimum;hi=maximum;}
         for(let c=0;c<full.length;c++){
-          const value=fluid(c)?full[c]:(field==='density'?1:0);
+          const valid=fluid(c);
+          const value=valid?full[c]:(field==='density'?1:0);
+          if(liquidFields)solidBytes[c]=mask?.[c]||(valid?0:4);
           volumeBytes[c]=Math.round(255*Math.max(0,Math.min(1,(value-lo)/Math.max(1e-12,hi-lo))));
         }
         volumeMaterial.uniforms.limits.value.set(lo,hi);
         volumeTexture.needsUpdate=true;volumeKey=key;
+        if(liquidFields)solidTexture.needsUpdate=true;
       }else{
         lo=volumeMaterial.uniforms.limits.value.x;hi=volumeMaterial.uniforms.limits.value.y;
       }
@@ -329,23 +585,19 @@ async function start(){
       if(arrow.visible){arrow.position.copy(position(x,y,z));arrow.setDirection(direction.normalize());
         arrow.setLength(Math.max(.002*span,Math.min(.15*span,.12*span*speed/Math.max(DATA.ranges.speed[1],1e-12))),.018*span,.009*span);}
     });
-    if(liquid){
-      for(let c=0;c<surface.samples.length;c++)surface.samples[c]=Math.round(255*sample('fill',c));
-      surface.key=-1;surface.update(0,0);
-    }
-    el('step').textContent='t = '+time.toFixed(2);el('seek').value=time;
-    el('range').textContent=liquid?'Liquid fraction surface at 0.5':lo.toPrecision(5)+' to '+hi.toPrecision(5);
-    el('key').hidden=liquid;
-    el('description').textContent=liquid?'Surface from '+DATA.fillField+' · Drag to orbit · Scroll to zoom':
+    el('range').textContent=lo.toPrecision(5)+' to '+hi.toPrecision(5);
+    el('description').textContent=
       volume?(field==='density'?'Density relative to 1 · Blue below, amber above':'Speed volume · Brighter means faster')+' · Drag to orbit':
       'Density and velocity fields · Drag to orbit · Scroll to zoom';
     el('key').style.background=volume&&field==='density'?'linear-gradient(90deg,#65d1ff,#182b35,#ff9f28,#ff3812)':'';
-    canvas.dataset.time=time;canvas.dataset.field=field;canvas.dataset.mode=liquid?'surface':el('mode').value;
   }
-  el('play').onclick=()=>{playing=!playing;el('play').textContent=playing?'Pause':'Play';};
-  el('seek').oninput=()=>{time=Number(el('seek').value);playing=false;el('play').textContent='Play';if(tracers)tracers.reset(frames[0].solid);dirty=true;};
-  for(const name of ['field','mode','opacity','plane','slice','vectors','adaptive','solids','tracers','tracerRate'])el(name).oninput=()=>{dirty=true;};
-  el('reset').onclick=()=>{theta=.65;phi=.85;zoom=1;dirty=true;};
+  el('play').onclick=()=>{
+    if(DATA.damBreak&&time>=last){time=first;gateElapsed=0;dirty=true;}
+    playing=!playing;el('play').textContent=playing?'Pause':'Play';
+  };
+  el('seek').oninput=()=>{time=Number(el('seek').value);gateElapsed=time===first?0:gateDuration;playing=false;el('play').textContent='Play';if(tracers)tracers.reset(frames[0].solid);dirty=true;};
+  for(const name of ['field','mode','opacity','plane','slice','vectors','adaptive','solids','smoothSurface','tracers','tracerRate'])el(name).oninput=()=>{dirty=true;};
+  el('reset').onclick=()=>{theta=initialTheta;phi=initialPhi;zoom=initialZoom;dirty=true;};
   canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);};
   canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;};
   canvas.onpointermove=e=>{if(drag){theta-=(e.clientX-drag[0])*.008;phi=Math.max(.06,Math.min(3.08,phi+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];dirty=true;}};
@@ -356,16 +608,31 @@ async function start(){
     if(canvas.width!==Math.round(width*renderer.getPixelRatio())||canvas.height!==Math.round(height*renderer.getPixelRatio())){
       renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();dirty=true;
     }
-    if(previous&&playing&&last>first){
-      tracerDt=Math.min(.1,(ms-previous)/1000)*(last-first)/10*Number(el('rate').value);
+    const lifting=DATA.releaseGate&&time===first&&gateElapsed<gateDuration&&el('field').value==='fill';
+    if(previous&&playing&&lifting){
+      gateElapsed=Math.min(gateDuration,gateElapsed+Math.min(.1,(ms-previous)/1000));
+      dirty=true;
+    }else if(previous&&playing&&last>first&&!waitingForData){
+      tracerDt=(DATA.stepSeconds?(ms-previous)/1000:Math.min(.1,(ms-previous)/1000))*(last-first)/playbackSeconds*Number(el('rate').value);
       const next=time+tracerDt;
-      time=first+(next-first)%(last-first);
+      if(DATA.damBreak&&next>=last){
+        time=last;playing=false;el('play').textContent='Replay';
+      }else{
+        time=first+(next-first)%(last-first);
+      }
       if(next>=last&&tracers){tracers.reset(frames[0].solid);tracerDt=0;}
       dirty=true;
     }
     previous=ms;
-    if(dirty){update(tracerDt);const distance=span*zoom*Math.max(2.5,2.6/camera.aspect);
-      camera.position.set(distance*Math.sin(phi)*Math.sin(theta),distance*Math.cos(phi),distance*Math.sin(phi)*Math.cos(theta));camera.lookAt(0,0,0);
+    if(dirty){
+      if(DATA.releaseGate){
+        const progress=gateElapsed/gateDuration;
+        gates.visible=time===first&&progress<1&&el('field').value==='fill';
+        gates.position.y=gateHeight*1.15*progress*progress*(3-2*progress);
+        canvas.dataset.release=gates.visible?'gate':'released';
+      }
+      update(tracerDt);const distance=span*zoom*Math.max(2.5,2.6/camera.aspect);
+      camera.position.set(focusX+distance*Math.sin(phi)*Math.sin(theta),distance*Math.cos(phi),distance*Math.sin(phi)*Math.cos(theta));camera.lookAt(focusX,0,0);
       renderer.render(scene,camera);dirty=false;}
     requestAnimationFrame(paint);
   }
