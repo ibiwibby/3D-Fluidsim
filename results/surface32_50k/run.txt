@@ -1,0 +1,8 @@
+scene=dam
+size=32,32,32
+steps=50000
+output_every=250
+tau=1
+gravity_z=-1e-05
+atmospheric_density=1
+surface_tension=0
