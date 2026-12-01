@@ -12,31 +12,31 @@ The free-surface demos share one executable. [config.hpp](include/config.hpp) co
 
 ## Build and run
 
-From the repository root on an A100 (with CUDA/nvcc loaded):
+From inside `src_surface/` on an A100 (with CUDA/nvcc loaded):
 
 ```sh
-make -C src_surface CUDA_ARCH=sm_80
-make -C src_surface check CUDA_ARCH=sm_80
-make -C src_surface memcheck CUDA_ARCH=sm_80
-make -C src_surface run CUDA_ARCH=sm_80
+make CUDA_ARCH=sm_80
+make check CUDA_ARCH=sm_80
+make memcheck CUDA_ARCH=sm_80
+make run CUDA_ARCH=sm_80
 ```
 
-Use `sm_90` on Vista/GH200 or `sm_86` on an RTX 3050. The executable is `src_surface/build/<architecture>/debug-0/surface`. `DEBUG=1` selects a separate debug build.
+Use `sm_90` on Vista/GH200 or `sm_86` on an RTX 3050. The executable is `build/<architecture>/debug-0/surface`. `DEBUG=1` selects a separate debug build.
 
-The default run advances 1,000 steps and writes every 20 steps, including step zero and the final step: 51 snapshots. Output goes to `results/surface/`. The output directory must be absent or empty so an older time series cannot be mixed with a new run. To rerun, choose a new output directory, for example:
+The default run advances 1,000 steps and writes every 20 steps, including step zero and the final step: 51 snapshots. Output goes to `../results/surface/` (the repository-level `results/surface/` folder when run from `src_surface/`). The output directory must be absent or empty so an older time series cannot be mixed with a new run. To rerun, choose a new output directory, for example:
 
 ```sh
-make -C src_surface run CUDA_ARCH=sm_80 OUTPUT=../results/surface_run2
-make -C src_surface tank CUDA_ARCH=sm_80 STEPS=100 OUTPUT=../results/surface_rest
+make run CUDA_ARCH=sm_80 OUTPUT=../results/surface_run2
+make tank CUDA_ARCH=sm_80 STEPS=100 OUTPUT=../results/surface_rest
 ```
 
 `OUTPUT` is relative to `src_surface` when using these Make targets. `tank` disables gravity by default; `run` uses the dam scene and gravity -1e-5 in lattice units. Gravity is along -z. The default relaxation time is 1. The initial water level is near z=16 and the dam block ends near x=10; exposed occupied sites begin as half-filled interface sites.
 
-Direct invocation allows size, relaxation time, gravity, and output settings:
+Direct invocation allows size, relaxation time, gravity, and output settings. These output paths are relative to the current directory (`src_surface/` in this example):
 
 ```sh
-./src_surface/build/sm_80/debug-0/surface --dam --size 32 --steps 1000 --output-every 20 --gravity -1e-5 --tau 1 --output results/surface_custom
-./src_surface/build/sm_80/debug-0/surface --tank --gravity -1e-5 --output results/surface_settling
+./build/sm_80/debug-0/surface --dam --size 32 --steps 1000 --output-every 20 --gravity -1e-5 --tau 1 --output ../results/surface_custom
+./build/sm_80/debug-0/surface --tank --gravity -1e-5 --output ../results/surface_settling
 ```
 
 Direct executable output paths are relative to your current directory. Do not combine `--tank` and `--dam`. Run `--help` for options. Keep forces small: this is a low-Mach solver and stops if any wet cell reaches Mach 0.1, if populations become significantly negative/nonfinite, if topology breaks, or if interface fill exceeds the allowed temporary range [-0.25,1.25]. These guards detect failure; they do not prove physical accuracy.
@@ -72,24 +72,80 @@ For interface–interface links, exchange is multiplied by the average bounded f
 ## Validation status
 
 ```sh
-make -C src_surface host-check
+make host-check
 ```
 
 Local checks cover lattice and forcing moments, a 100-step stationary flat interface, a 1,000-step 12³ gravity-driven case with type transitions, the default 1,000-step 32³ dam case, simultaneous fill/empty conservation, and VTI/PVD contents. These host checks cannot detect CUDA compiler or device-specific issues.
 
 `--check` executes a 12³ static-surface regression and a gravity-driven regression on the GPU. `memcheck` runs those through Compute Sanitizer. CUDA is unavailable in the local development environment, so those GPU checks must be run on TACC before relying on the solver. Quantitative hydrostatic/dam-break validation, grid convergence, and GPU performance measurements remain future work. No surface tension, air dynamics, inflow/outflow, or obstacle is included yet.
 
-## Separate 128³ version
+## Run the three final-demo scenes
 
-This directory retains the original 32³ defaults: 1,000 steps, a snapshot every
-20 steps, gravity -1e-5, and output in `results/surface/`.
-
-The refined version is preserved independently in [128_cubed/](128_cubed/README.md):
-128³, 16,000 steps, a snapshot every 1,600 steps (11 snapshots), gravity
--1.5625e-7, and output in `results/surface128/`. From the repository root:
+All three targets build and use the current shared CUDA solver. The old
+`src_surface/128_cubed` copy has been removed; grid dimensions are runtime options.
+From inside `src_surface/`:
 
 ```sh
-make -C src_surface/128_cubed run CUDA_ARCH=sm_80
+make check CUDA_ARCH=sm_80
+make demo-slosh CUDA_ARCH=sm_80
+make demo-collision-offset CUDA_ARCH=sm_80
+make demo-waterfall CUDA_ARCH=sm_80
 ```
 
-Each version has its own source, Makefile, tests, and build directory.
+Use `sm_90` for Vista or the appropriate architecture for your GPU.
+
+| Target | Grid | Steps | Save every | Output under `results/` |
+|---|---|---:|---:|---|
+| `demo-slosh` | 64 × 32 × 32 | 16,000 | 80 | `demo_slosh/` |
+| `demo-collision-offset` | 112 × 56 × 60 | 16,000 | 60 | `demo_collision_offset/` |
+| `demo-waterfall` | 256 × 128 × 128 | 172,000 | 200 | `waterfall_refined_dense/` |
+
+These reproduce the documented scene settings for the HTMLs in `final demo/`.
+Slosh retains density and velocity fields for the renderer's diagnostic views;
+the other two use `--surface-only`, as in the recorded runs. The targets only
+run the simulation and write VTI/PVD output; they do not generate HTML.
+See [results/README.md](../results/README.md) for renderer commands, substituting
+the new output folder's `flow.pvd` for the original recording.
+
+The waterfall target starts from rest, requiring no existing checkpoint. The
+historical replay combined multiple runs with different sampling intervals; this
+target uses a uniform 200-step interval (861 snapshots including step zero), so
+it does not reproduce the historical 712-frame timeline exactly. It stops at the
+last documented accepted step, 172,000, rather than the later failed attempt at
+eight seconds. A full fresh run with the current solver still needs validation;
+these Makefile targets are not evidence of successful GPU execution.
+
+Choose new/empty output directories. Override each scene independently, e.g.:
+
+```sh
+make demo-waterfall CUDA_ARCH=sm_80 WATERFALL_STEPS=1000 WATERFALL_OUTPUT_EVERY=200 WATERFALL_OUTPUT=../results/waterfall_smoke
+make demo-slosh CUDA_ARCH=sm_80 SLOSH_OUTPUT=../results/slosh_run2
+```
+
+The prefixes are `SLOSH_`, `COLLISION_`, and `WATERFALL_`, each supporting
+`STEPS`, `OUTPUT_EVERY`, and `OUTPUT`. The waterfall also accepts
+`WATERFALL_MACH_LIMIT` (default 0.1). Run `make` from inside `src_surface/`;
+output paths in the Makefile are relative to that directory. The original `run` and `tank` targets keep their 32³ defaults
+and their original `STEPS`, `OUTPUT_EVERY`, and `OUTPUT` variables.
+
+
+### Waterfall run stopped at the Mach guard
+
+`demo-waterfall` enables `--allow-spray-clusters`. An interface cell above the
+bulk Mach limit can pass if it belongs to a detached component of at most four
+positive-mass interface cells and its Mach is below 0.18. The check follows all
+D3Q19 links in the component, including through slower members. Multiple detached
+components can qualify in the same timestep. A component that touches liquid or
+a solid does not qualify for this exception. Existing wall-spray checks still apply.
+
+Rerun from `src_surface/` after clearing the previous partial recording from
+`../results/waterfall_refined_dense`:
+
+```sh
+make demo-waterfall CUDA_ARCH=sm_90 WATERFALL_MACH_LIMIT=0.5 WATERFALL_ALLOW_HIGH_MACH=1
+```
+
+These flags opt into a bulk cutoff of 0.5 for visual inspection.
+Use `sm_80` on Lonestar6. The run starts at step zero
+because this target does not write restart checkpoints. The mass, population,
+density, topology, and fill guards still apply.

@@ -75,7 +75,7 @@ The combined PVD has 278 verified snapshots and covers 5.00 physical seconds. Th
 
 ## Reproduce or extend
 
-Build the current `src_surface` solver and run `--check` first. On Windows, the local NVIDIA GPU can run it natively with `nvcc` and the MSVC x64 build tools. In a Visual Studio x64 developer shell with `nvcc` on PATH, run `nvcc -std=c++17 -arch=sm_86 -O2 -lineinfo -Isrc_surface/include src_surface/main.cu -o src_surface/build/surface.exe` from the repository root. On Linux, run `make -C src_surface CUDA_ARCH=sm_86`. Choose the architecture for your GPU.
+Build the current `src_surface` solver and run `--check` first. On Windows, the local NVIDIA GPU can run it natively with `nvcc` and the MSVC x64 build tools. In a Visual Studio x64 developer shell with `nvcc` on PATH, run `nvcc -std=c++17 -arch=sm_86 -O2 -lineinfo -Isrc_surface/include src_surface/main.cu -o src_surface/build/surface.exe` from the repository root. On Linux, run `cd src_surface && make CUDA_ARCH=sm_86`. Choose the architecture for your GPU.
 
 The retained dataset includes checkpoints at step 52,000 (2.20 s) and 72,000 (3.04 s). Use the later checkpoint for a longer continuation. To reproduce the dense tail of the five-second replay, resume from `waterfall_refined_pillar/checkpoint_52000.bin` into a new output folder. In the commands below, replace `surface` with the freshly built executable path. Use one line per command in PowerShell.
 

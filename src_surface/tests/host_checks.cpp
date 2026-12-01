@@ -3,7 +3,7 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
-using namespace surface;
+using namespace fs_lbm;
 void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 struct Host {
     Config c;Grid g{};std::vector<std::vector<Real>> reals;std::vector<std::vector<int>> ints;

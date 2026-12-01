@@ -258,6 +258,11 @@ def convert(source,destination,fill_field=None,playback_seconds=None,step_second
             locations.append([nx-1-front,center+offset])
         packet["releaseGate"]=dict(locations=locations,height=height,width=ny-2-2*gap)
     template = (ROOT/"src/vtk_view.html").read_text(encoding="utf8")
+    if settings.get("backend")=="serial_cpu" and settings.get("scene")=="dam":
+        title = "Dam Break (CPU)"
+        packet["label"] = title
+        template = template.replace("<title>D3Q19 field viewer</title>", f"<title>{title}</title>")
+        template = template.replace("<h1>D3Q19 field viewer</h1>", f"<h1>{title}</h1>")
     library = (ROOT/"vendor/three.min.js").read_text(encoding="utf8")
     surface = (ROOT/"src/volume_replay.js").read_text(encoding="utf-8-sig")
     tracers = (ROOT/"src/vtk_tracers.js").read_text(encoding="utf8")

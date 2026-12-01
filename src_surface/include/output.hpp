@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <algorithm>
-namespace surface {
+namespace fs_lbm {
 struct Fields {
     std::vector<Real> density,velocity,fraction,mass,types,solid;
 };

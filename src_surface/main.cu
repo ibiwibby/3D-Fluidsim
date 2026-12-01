@@ -1,12 +1,13 @@
 #include "model.hpp"
 #include "output.hpp"
+#include "benchmark.hpp"
 #include <cuda_runtime.h>
 #include <iostream>
 #include <sstream>
 #include <algorithm>
 #include <limits>
 #include <type_traits>
-using namespace surface;
+using namespace fs_lbm;
 #define CUDA(call) do { auto status=(call);if(status!=cudaSuccess)throw std::runtime_error(std::string(#call)+": "+cudaGetErrorString(status)); } while(0)
 #define KERNEL(name) __global__ void k_##name(Grid g,Config c){int x=blockIdx.x*blockDim.x+threadIdx.x;if(x<g.n)name(x,g,c);}
 KERNEL(initialize) KERNEL(collide) KERNEL(transport) KERNEL(propose) KERNEL(topology) KERNEL(refill) KERNEL(excess) KERNEL(finalize)
@@ -242,7 +243,9 @@ __global__ void validate(Grid g,Config c,int* error){
     Real ux=mx/r,uy=my/r,uz=mz/r+.5*c.gravity;
     const Real mach2=3*(ux*ux+uy*uy+uz*uz);
     if(!isfinite(mach2)||mach2>=c.mach_limit*c.mach_limit){
-        bool spray=c.allow_one_spray_cell&&g.type[x]==Interface&&g.mass[x]>0&&mach2<.18*.18;
+        const bool spray_candidate=g.type[x]==Interface&&g.mass[x]>0&&mach2<.18*.18;
+        const bool cluster_spray=c.allow_spray_clusters&&spray_candidate&&is_detached_spray_cluster(x,g,c);
+        bool spray=!c.allow_spray_clusters&&c.allow_one_spray_cell&&spray_candidate;
         int interface_neighbors=0;
         if(spray)for(int i=1;i<Q;++i){
             const int b=neighbor(x,i,c);
@@ -252,7 +255,9 @@ __global__ void validate(Grid g,Config c,int* error){
                 break;
             }
         }
-        if(spray){
+        if(cluster_spray){
+            atomicAdd(error+1,1);
+        }else if(spray){
             if(atomicAdd(error+1,1)>=1)atomicExch(error,4);
         }else{
             bool wall_spray=c.wall_spray_grace>0&&g.mass[x]>0
@@ -543,7 +548,26 @@ public:
             std::ostringstream message;
             message<<"GPU validation failed at step "<<completed_steps<<", code "<<code
                    <<" (1 mass, 2 population, 3 density, 4 Mach>="<<c.mach_limit<<", 5 topology, 6 fill overshoot)";
-            if(code==4){
+            if(code==2){
+                // Read one direction at a time to bound memory use on large grids.
+                std::vector<int> types(g.n);
+                std::vector<Real> populations(g.n);
+                CUDA(cudaMemcpy(types.data(),g.type,types.size()*sizeof(int),cudaMemcpyDeviceToHost));
+                constexpr int report_limit=8;
+                int reported=0;
+                message<<std::setprecision(17);
+                for(int i=0;i<Q&&reported<report_limit;++i){
+                    CUDA(cudaMemcpy(populations.data(),g.f+g.at(i,0),populations.size()*sizeof(Real),cudaMemcpyDeviceToHost));
+                    for(int x=0;x<g.n&&reported<report_limit;++x){
+                        if(!wet(types[x]))continue;
+                        const Real value=populations[x];
+                        if(std::isfinite(value)&&value>=-1e-12)continue;
+                        message<<" [cell "<<x%c.nx<<','<<(x/c.nx)%c.ny<<','<<x/(c.nx*c.ny)
+                               <<" type="<<types[x]<<" direction="<<i<<" population="<<value<<']';
+                        ++reported;
+                    }
+                }
+            }else if(code==4){
                 message<<"; over-limit spray cells="<<validation[1]
                        <<"; wall spray cells="<<validation[2]<<"; trace film cells="<<validation[3]<<" streak="<<wall_spray_streak;
                 auto f=fields();int peak=0,listed=0;Real maximum=-1;
@@ -631,7 +655,7 @@ Stats stats(const Fields& f){
     }return s;
 }
 void run(Config c,const std::filesystem::path& path,bool check_only=false,bool surface_only=false,
-         int checkpoint_step=-1,const std::filesystem::path& resume={}){
+         int checkpoint_step=-1,const std::filesystem::path& resume={},Benchmark* benchmark=nullptr){
     Simulation sim(c);
     Real initial=resume.empty()?0:sim.restore_checkpoint(resume);
     sim.check(false,resume.empty());
@@ -662,15 +686,22 @@ void run(Config c,const std::filesystem::path& path,bool check_only=false,bool s
         if(c.wall_spray_grace)meta<<"wall_spray_grace="<<c.wall_spray_grace<<'\n';
         if(!resume.empty())meta<<"resume_step="<<first_step<<'\n';
         meta<<"mach_limit="<<c.mach_limit<<'\n';
-        if(c.allow_one_spray_cell)meta<<"spray_mach_limit=0.18\nmax_over_limit_spray_cells=1\n";
+        if(c.allow_high_mach)meta<<"allow_high_mach=1\n";
+        if(c.allow_spray_clusters)meta<<"spray_mach_limit=0.18\nmax_detached_spray_cluster_cells="<<detached_spray_cluster_limit<<'\n';
+        else if(c.allow_one_spray_cell)meta<<"spray_mach_limit=0.18\nmax_over_limit_spray_cells=1\n";
         if(c.repair_connected_fill)meta<<"repair_connected_fill=1\n";
         if(c.repair_spray_fill)meta<<"repair_spray_fill=1\n";
         if(c.move_droplets)meta<<"droplet_advection=1\n";
         if(c.ledge_drop)meta<<"ramp_boundary=interpolated\n";
     }
     for(int step=first_step;step<=c.steps;++step){
-        if(step>first_step)sim.step();
+        if(step>first_step){
+            const auto start_step=benchmark?Benchmark::Clock::now():Benchmark::Clock::time_point{};
+            sim.step();
+            if(benchmark)benchmark->record(Benchmark::Event::Timestep,step,start_step);
+        }
         if(step%c.output_every&&step!=c.steps&&step!=first_step&&step!=checkpoint_step)continue;
+        const auto start_snapshot=benchmark?Benchmark::Clock::now():Benchmark::Clock::time_point{};
         Fields f=sim.fields();Stats s=stats(f);Real err=std::abs(s.mass-initial)/initial;
         if(!std::isfinite(s.mass)||err>1e-9)throw std::runtime_error("Liquid mass conservation failed at step "+std::to_string(step));
         if(step==checkpoint_step){
@@ -683,10 +714,11 @@ void run(Config c,const std::filesystem::path& path,bool check_only=false,bool s
             std::ostringstream name;name<<"surface_"<<std::setw(6)<<std::setfill('0')<<step<<".vti";
             write_vti(path/name.str(),c,f,step,surface_only);frames.emplace_back(step,name.str());write_pvd(path/"flow.pvd",frames);
             diagnostics<<std::setprecision(17)<<step<<','<<s.mass<<','<<err<<','<<s.speed<<','<<s.speed*std::sqrt(3.)<<','<<s.interfaces<<','<<s.min_fill<<','<<s.max_fill<<','<<s.liquid_speed<<','<<s.interface_speed<<','<<s.bulk_mass<<','<<s.bulk_kinetic_energy<<'\n';diagnostics.flush();
+            if(benchmark)benchmark->record(Benchmark::Event::Snapshot,step,start_snapshot);
         }
     }
-    if(c.allow_one_spray_cell||c.repair_spray_fill||c.repair_connected_fill||c.wall_spray_grace){
-        std::cout<<"Steps with one over-limit spray cell: "<<sim.spray_exception_steps<<'\n';
+    if(c.allow_spray_clusters||c.allow_one_spray_cell||c.repair_spray_fill||c.repair_connected_fill||c.wall_spray_grace){
+        std::cout<<"Steps using a detached spray speed exception: "<<sim.spray_exception_steps<<'\n';
         if(!check_only){
             std::ofstream meta(path/"run.txt",std::ios::app);
             meta.exceptions(std::ios::failbit|std::ios::badbit);
@@ -754,6 +786,31 @@ void check_spray_guard(){
         throw;
     }
     throw std::runtime_error("Multiple over-limit spray cells did not trip the guard");
+}
+
+void check_spray_cluster_guard(){
+    Config c;
+    c.nx=c.ny=c.nz=12;c.fill_height=2;c.dam=false;c.gravity=0;c.allow_spray_clusters=true;
+    Simulation sim(c);
+    const int start=4+6*c.nx+8*c.nx*c.ny;
+    for(int i=0;i<detached_spray_cluster_limit;++i)
+        seed_test_droplet(sim,start+i,.05,i%2?-.03:-.065);
+    seed_test_droplet(sim,start-2,.0004,-.065);
+    sim.check();
+    if(sim.spray_exception_steps!=1)throw std::runtime_error("Detached spray clusters were not counted");
+    auto expect_mach_failure=[&](){
+        try{sim.check();}
+        catch(const std::runtime_error& error){
+            if(std::string(error.what()).find("code 4 (")!=std::string::npos)return;
+            throw;
+        }
+        throw std::runtime_error("Invalid spray cluster did not trip the Mach guard");
+    };
+    seed_test_droplet(sim,start-2,.0004,-.11);
+    expect_mach_failure();
+    seed_test_droplet(sim,start-2,.0004,-.065);
+    seed_test_droplet(sim,start+detached_spray_cluster_limit,.05,-.03);
+    expect_mach_failure();
 }
 
 void check_spray_fill_repair(){
@@ -873,9 +930,10 @@ void check_wall_spray_grace(){
 }
 
 int main(int argc,char** argv){try{
+    const auto solver_start=Benchmark::Clock::now();
     Config c;std::string path="../results/surface";bool test=false,info=false,gravity_given=false,surface_only=false;int scene_flags=0;
     int checkpoint_step=-1;
-    std::filesystem::path resume;
+    std::filesystem::path resume,benchmark_dir;
     int tank_length=0;bool length_given=false;
     int tank_height=0;bool height_given=false;
     for(int a=1;a<argc;++a){std::string arg=argv[a];auto value=[&](){if(++a>=argc)throw std::invalid_argument("Missing value for "+arg);return std::string(argv[a]);};
@@ -897,13 +955,19 @@ int main(int argc,char** argv){try{
         else if(arg=="--pillar-gap")c.pillar_gap=integer();
         else if(arg=="--checkpoint-step"){checkpoint_step=integer();if(checkpoint_step<0)throw std::invalid_argument("Checkpoint step must be nonnegative");}
         else if(arg=="--resume")resume=value();
+        else if(arg=="--benchmark-dir"){
+            benchmark_dir=value();
+            if(benchmark_dir.empty())throw std::invalid_argument("Benchmark directory must not be empty");
+        }
         else if(arg=="--surface-only")surface_only=true;
         else if(arg=="--repair-connected-fill")c.repair_connected_fill=true;
         else if(arg=="--repair-spray-fill")c.repair_spray_fill=true;
         else if(arg=="--merge-wall-spray")c.merge_wall_spray=true;
         else if(arg=="--wall-spray-grace")c.wall_spray_grace=integer();
         else if(arg=="--mach-limit")c.mach_limit=real();
+        else if(arg=="--allow-high-mach")c.allow_high_mach=true;
         else if(arg=="--allow-one-spray-cell")c.allow_one_spray_cell=true;
+        else if(arg=="--allow-spray-clusters")c.allow_spray_clusters=true;
         else if(arg=="--move-droplets")c.move_droplets=true;
         else if(arg=="--trt")c.trt=true;
         else if(arg=="--emptying-priority")c.emptying_priority=true;
@@ -913,15 +977,17 @@ int main(int argc,char** argv){try{
         else if(arg=="--steps")c.steps=integer();else if(arg=="--output-every")c.output_every=integer();
         else if(arg=="--gravity"){c.gravity=real();gravity_given=true;}else if(arg=="--tau")c.tau=real();else if(arg=="--output")path=value();
         else if(arg=="--check")test=true;else if(arg=="--device-info")info=true;
-        else if(arg=="--help"){std::cout<<"surface [--tank|--dam|--waterfall|--collision|--slide|--spiral] [--size N] [--collision-offset N] [--length NX] [--height NZ] [--fill-height N] [--ledge-length N] [--ledge-drop N] [--side-gap N] [--slip-walls] [--reconstruct-wall-gas] [--pillar] [--pillar-gap N] [--steps N] [--output-every N] [--gravity negative_gz] [--tau T] [--mach-limit M] [--wall-spray-grace STEPS] [--merge-wall-spray] [--trt] [--emptying-priority] [--output DIR] [--surface-only] [--checkpoint-step STEP] [--resume FILE] [--move-droplets] [--allow-one-spray-cell] [--repair-spray-fill] [--repair-connected-fill]\n--length and --height override x and z. Waterfall starts on a ledge halfway up the tank. Use --ledge-length to extend the ledge and --ledge-drop to slope the dry extension. --collision releases two mirrored dams. --slide extends the ramp to a drain over a closed basin. --spiral uses a two-turn flume with a top reservoir and side spillway. --side-gap adds dry cells along both sides of the initial dam. --tank defaults to no gravity; other scenes use -1e-5. --check runs GPU regressions. --device-info\n";return 0;}
+        else if(arg=="--help"){std::cout<<"surface [--tank|--dam|--waterfall|--collision|--slide|--spiral] [--size N] [--collision-offset N] [--length NX] [--height NZ] [--fill-height N] [--ledge-length N] [--ledge-drop N] [--side-gap N] [--slip-walls] [--reconstruct-wall-gas] [--pillar] [--pillar-gap N] [--steps N] [--output-every N] [--gravity negative_gz] [--tau T] [--mach-limit M] [--allow-high-mach] [--wall-spray-grace STEPS] [--merge-wall-spray] [--trt] [--emptying-priority] [--output DIR] [--benchmark-dir PATH] [--surface-only] [--checkpoint-step STEP] [--resume FILE] [--move-droplets] [--allow-one-spray-cell|--allow-spray-clusters] [--repair-spray-fill] [--repair-connected-fill]\n--length and --height override x and z. Waterfall starts on a ledge halfway up the tank. Use --ledge-length to extend the ledge and --ledge-drop to slope the dry extension. --collision releases two mirrored dams. --slide extends the ramp to a drain over a closed basin. --spiral uses a two-turn flume with a top reservoir and side spillway. --side-gap adds dry cells along both sides of the initial dam. --tank defaults to no gravity; other scenes use -1e-5. --check runs GPU regressions. --device-info\n";return 0;}
         else throw std::invalid_argument("Unknown option: "+arg);
     }
     if(scene_flags>1)throw std::invalid_argument("Choose only one scene flag");
     if(length_given)c.nx=tank_length;
     if(height_given)c.nz=tank_height;
     if(!c.dam&&!gravity_given)c.gravity=0;
+    if(!benchmark_dir.empty()&&(test||info||surface_only||checkpoint_step>=0||!resume.empty()||!Benchmark::is_slosh(c)))
+        throw std::invalid_argument("Benchmark logging requires a fresh, full-field 64x32x32 slosh run");
     c.validate();cudaDeviceProp device{};CUDA(cudaGetDeviceProperties(&device,0));std::cout<<"GPU: "<<device.name<<'\n';if(info)return 0;
-    if(test){check_detached_droplet(false);check_detached_droplet(true);check_detached_droplet(false,.067,true);check_spray_guard();check_spray_fill_repair();check_wall_gas_reconstruction();check_mach_limit();check_connected_fill_repair();check_mach_spray_component_repair();check_wall_spray_grace();Config t;t.nx=t.ny=t.nz=12;t.dam=false;t.gravity=0;t.steps=100;t.output_every=10;run(t,"",true);
+    if(test){check_detached_droplet(false);check_detached_droplet(true);check_detached_droplet(false,.067,true);check_spray_guard();check_spray_cluster_guard();check_spray_fill_repair();check_wall_gas_reconstruction();check_mach_limit();check_connected_fill_repair();check_mach_spray_component_repair();check_wall_spray_grace();Config t;t.nx=t.ny=t.nz=12;t.dam=false;t.gravity=0;t.steps=100;t.output_every=10;run(t,"",true);
         t.trt=true;run(t,"",true);
         t.dam=true;t.gravity=-1e-4;t.steps=1000;run(t,"",true);
         t.trt=false;run(t,"",true);
@@ -940,6 +1006,10 @@ int main(int argc,char** argv){try{
         run(t,"",true);
         t.ledge_drop=2;t.gravity=-1.4e-5;t.steps=5000;
         run(t,"",true);std::cout<<"GPU surface checks: PASS\n";
-    }else run(c,path,false,surface_only,checkpoint_step,resume);
+    }else{
+        Benchmark benchmark;
+        run(c,path,false,surface_only,checkpoint_step,resume,benchmark_dir.empty()?nullptr:&benchmark);
+        if(!benchmark_dir.empty())benchmark.write(benchmark_dir,"cuda",c,Benchmark::elapsed_ns(solver_start));
+    }
     return 0;
 }catch(const std::exception& e){std::cerr<<"Error: "<<e.what()<<'\n';return 1;}}

@@ -63,18 +63,18 @@ CUDA compilation, device execution, and Compute Sanitizer remain required on
 Esteban's GPU. The CPU regression is not a GPU performance benchmark, and
 these tests do not establish quantitative dam-break accuracy or sloshing.
 `--check` now includes the same 32-cubed, tau=0.8, 5000-step case on the GPU;
-the 128-cubed executable also uses 32 cubed for this regression.
+
 
 ## Reproduce
 
-From the repository root in Linux/WSL:
+From inside `src_surface/` in Linux/WSL:
 
 ```sh
-make -C src_surface dam-regression
-make -C src_surface CUDA_ARCH=sm_86
-make -C src_surface check CUDA_ARCH=sm_86
-make -C src_surface memcheck CUDA_ARCH=sm_86
-./src_surface/build/sm_86/debug-0/surface --dam --size 32 --gravity -5e-5 --tau 0.8 --steps 5000 --output-every 20 --output results/surface_cleanup
+make dam-regression
+make CUDA_ARCH=sm_86
+make check CUDA_ARCH=sm_86
+make memcheck CUDA_ARCH=sm_86
+./build/sm_86/debug-0/surface --dam --size 32 --gravity -5e-5 --tau 0.8 --steps 5000 --output-every 20 --output ../results/surface_cleanup
 ```
 
 Choose a new output directory. On Windows, after downloading the run:

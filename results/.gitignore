@@ -10,3 +10,7 @@
 /demo_slide/
 /demo_spiral/
 /demo_spiral_rerun/
+
+# Locally generated serial CPU baseline recording.
+/dam_break_cpu/
+/dam_break_cpu_threaded/

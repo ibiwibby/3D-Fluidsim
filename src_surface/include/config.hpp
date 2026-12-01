@@ -6,7 +6,7 @@
 #else
 #define HD
 #endif
-namespace surface {
+namespace fs_lbm {
 using Real=double;
 constexpr int Q=19;
 enum Type { Gas=0, Liquid=1, Interface=2, Solid=3 };
@@ -16,6 +16,8 @@ struct Config {
     bool dam=true,slip_walls=false,reconstruct_wall_gas=false,waterfall=false,pillar=false,trt=false,move_droplets=false,allow_one_spray_cell=false,repair_spray_fill=false,repair_connected_fill=false,merge_wall_spray=false;
     bool opposing_dams=false,slide=false,spiral=false;
     bool emptying_priority=false;
+    bool allow_spray_clusters=false;
+    bool allow_high_mach=false;
     int collision_offset=0;
     HD int reservoir_end() const { return pillar&&nx>ny?ny/3:nx/3; }
     HD int pillar_width() const { return ny/5; }
@@ -40,8 +42,10 @@ struct Config {
         if(nx<8||ny<8||nz<8||nx>512||ny>512||nz>512||steps<0||output_every<1
            ||!std::isfinite(tau)||tau<=0.5||!std::isfinite(gravity)||gravity>0)
             throw std::invalid_argument("Dimensions 8..512, tau>0.5, gravity<=0, steps>=0, interval>=1 required");
-        if(!std::isfinite(mach_limit)||mach_limit<=0||mach_limit>.18)
-            throw std::invalid_argument("Mach limit must be in (0, 0.18]");
+        if(!std::isfinite(mach_limit)||mach_limit<=0||mach_limit>1)
+            throw std::invalid_argument("Mach limit must be in (0, 1]");
+        if(mach_limit>.18&&!allow_high_mach)
+            throw std::invalid_argument("Mach limits above 0.18 require --allow-high-mach");
         if(wall_spray_grace<0)throw std::invalid_argument("Wall spray grace must be nonnegative");
         if(merge_wall_spray&&(!reconstruct_wall_gas||!move_droplets))
             throw std::invalid_argument("--merge-wall-spray requires wall reconstruction and droplet advection");

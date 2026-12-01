@@ -57,6 +57,11 @@ CUDA compilation, device execution, and Compute Sanitizer checks still need to r
 - Schwarzmeier and Rüde, [Comparison of refilling schemes in the free-surface lattice Boltzmann method](https://arxiv.org/abs/2207.14496): initialization of newly activated fluid locations.
 - Guo, Zheng, and Shi, [Discrete lattice effects on the forcing term in the lattice Boltzmann method](https://doi.org/10.1103/PhysRevE.65.046308): body-force integration.
 
-## Separate higher-resolution variant
+## Shared engine for the final demos
 
-This folder retains the original 32³ scene and run settings. The 128³ refinement, including its weaker gravity, longer run, and 11 saved frames, is preserved separately in `128_cubed/`. See [its conceptual notes](128_cubed/change.md) for the scaling changes.
+The separate `128_cubed` solver copy has been removed. The current solver selects
+grid size, initial water placement, and obstacles at runtime. Makefile presets
+now launch the slosh, offset opposing dams, and refined waterfall/pillar scenes
+using this shared engine. The original 32³ default scene remains available.
+See [README.md](README.md) for commands and the distinction between a fresh
+waterfall run and the historical stitched replay.

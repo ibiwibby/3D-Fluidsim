@@ -1,7 +1,7 @@
 #pragma once
 #include "scene.hpp"
 #include <cstddef>
-namespace surface {
+namespace fs_lbm {
 HD inline int cx(int i){ const int a[Q]={0,1,-1,0,0,0,0,1,-1,1,-1,1,-1,1,-1,0,0,0,0};return a[i]; }
 HD inline int cy(int i){ const int a[Q]={0,0,0,1,-1,0,0,1,-1,-1,1,0,0,0,0,1,-1,1,-1};return a[i]; }
 HD inline int cz(int i){ const int a[Q]={0,0,0,0,0,1,-1,0,0,0,0,1,-1,-1,1,1,-1,-1,1};return a[i]; }
@@ -42,6 +42,29 @@ struct Grid {
     int *droplet_leader,*droplet_next;
     HD std::size_t at(int i,int c) const{return std::size_t(i)*n+c;}
 };
+inline constexpr int detached_spray_cluster_limit=4;
+
+// Walk all D3Q19 links, including across members moving below the bulk limit.
+HD inline bool is_detached_spray_cluster(int site,const Grid& g,const Config& cfg){
+    if(g.type[site]!=Interface||!(g.mass[site]>0))return false;
+    int cells[detached_spray_cluster_limit]={site};
+    int count=1;
+    for(int member=0;member<count;++member){
+        for(int i=1;i<Q;++i){
+            const int b=neighbor(cells[member],i,cfg);
+            if(b<0)return false;
+            if(g.type[b]==Gas)continue;
+            if(g.type[b]!=Interface||!(g.mass[b]>0))return false;
+            bool known=false;
+            for(int j=0;j<count;++j)if(cells[j]==b){known=true;break;}
+            if(known)continue;
+            if(count==detached_spray_cluster_limit)return false;
+            cells[count++]=b;
+        }
+    }
+    return true;
+}
+
 HD inline Real interpolate_reflection(int c,int i,Grid g,const Config& cfg,Real outgoing,Real from,Real to){
     if(from<=0||to>0)return outgoing;
     Real q=from/(from-to);
@@ -241,5 +264,5 @@ HD inline void finalize(int c,Grid g,Config cfg){
     // Final writes are to separate arrays from those used by neighbor decisions.
     g.type[c]=t;g.mass[c]=m;
 }
-} // namespace surface
+} // namespace fs_lbm
 #undef HD

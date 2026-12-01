@@ -1,6 +1,6 @@
 #pragma once
 #include "config.hpp"
-namespace surface {
+namespace fs_lbm {
 HD inline bool wall(int c,const Config& cfg){
     int x=c%cfg.nx,y=(c/cfg.nx)%cfg.ny,z=c/(cfg.nx*cfg.ny);
     return x==0||y==0||z==0||x==cfg.nx-1||y==cfg.ny-1||z==cfg.nz-1;
