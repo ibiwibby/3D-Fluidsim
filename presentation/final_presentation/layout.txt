@@ -1,0 +1,16 @@
+Below will layout the slides for the presentation and their contents
+reference midpoint slideshow at ../Race_Conditions_Checkpoint.pptx
+
+Slide 1. Title slide and names
+Slide 2. Goal of the 3D fluid sim: from midpoint presentation
+3. Intro to LBM/D3Q19 and what happens in each time step vs navier stokes: from midpoint
+4. 2D demo: leave space for inserting gif: from midpoint
+5. extending to 3D: leave space for image
+6. 3D density and speed: leave space for image
+7. Renderer: how the renderer works
+8. Renderer: snapshots to webgl/html animations data and process flow. Camera angle changing explanations as well as raytracing explanations
+9. 3D demos with rendering: brief explanations of the three 3d sims, slosh, offset-slosh, and waterfall 
+10. LBM engine optmiazations: cuda optimizations done to increase performace of D3Q19. Need to pull specific perf optimization done from the code
+11. renderer optimizations: optimizations done to increase performace of renderer. Need to pull specific perf optimizations deon from the code
+12. CPU and GPU speedup: leave space for speedup and timing plots and tables. Add brief explanations of the speedups noticed and the specs of the machine that the benchmarking data was taken on, in this case TACC vista
+13. Final thank you slide
