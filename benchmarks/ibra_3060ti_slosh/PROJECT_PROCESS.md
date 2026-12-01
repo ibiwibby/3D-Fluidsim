@@ -6,11 +6,11 @@ This handoff captures the free-surface work, the three presentation replays, the
 
 | Replay | What to show |
 | --- | --- |
-| [Shallow slosh](../../final%20demo/demo_slosh.html) | A 64 × 32 × 32 tank, 16,000 steps, 201 snapshots, and about 3.23 simulated seconds. Pause near wall impact, around 0.44 s, and switch between **Liquid Surface**, **Speed**, and **Density**. |
+| [Shallow slosh](../../final%20demo/ibraheem_golden/demo_slosh.html) | A 64 × 32 × 32 tank, 16,000 steps, 201 snapshots, and about 3.23 simulated seconds. Pause near wall impact, around 0.44 s, and switch between **Liquid Surface**, **Speed**, and **Density**. |
 | [Long waterfall and pillar](../../final%20demo/ibraheem_golden/waterfall_refined_dense.html) | The elevated release runs down a smooth ramp, lands in the tank, and hits a downstream pillar. The long replay covers 7.26 simulated seconds with 712 snapshots. |
-| [Offset dam breaks](../../final%20demo/demo_collision_offset.html) | Two releases overlap in the middle and sweep past each other on the sides. The 112 × 56 × 60 run has 268 snapshots over 2.27 simulated seconds. Pause around 0.42 s to see the collision. |
+| [Offset dam breaks](../../final%20demo/ibraheem_golden/demo_collision_offset.html) | Two releases overlap in the middle and sweep past each other on the sides. The 112 × 56 × 60 run has 268 snapshots over 2.27 simulated seconds. Pause around 0.42 s to see the collision. |
 
-The slosh and offset collision in the top-level `final demo/` start directly on the simulation. We tried an animated gate lift as an introduction and removed it after feedback. The [top-level pillar replay](../../final%20demo/waterfall_refined_dense.html) is the newer short rerun with 193 snapshots through step 38,400, about 1.62 seconds. Use the long copy in `ibraheem_golden/` for the full impact and settling sequence. The long HTML is 141 MB and uses Git LFS. Run `git lfs pull` or download it from its GitHub file page. The [CPU replay](../../final%20demo/dam_break_cpu.html) is also available for the benchmark discussion.
+The slosh and offset collision in `ibraheem_golden/` and the top-level `final demo/` start directly on the simulation. We tried an animated gate lift as an introduction and removed it after feedback. The [top-level pillar replay](../../final%20demo/waterfall_refined_dense.html) is the newer short rerun with 193 snapshots through step 38,400, about 1.62 seconds. Use the long copy in `ibraheem_golden/` for the full impact and settling sequence. The long HTML is 141 MB and uses Git LFS. Run `git lfs pull` or download it from its GitHub file page. The [CPU replay](../../final%20demo/dam_break_cpu.html) is also available for the benchmark discussion.
 
 ## What the code runs
 

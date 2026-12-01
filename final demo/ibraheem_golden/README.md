@@ -7,13 +7,13 @@ Open the local HTML files directly in Edge or Chrome.
 | Slosh with Liquid Surface, Speed, and Density views | [demo_slosh.html](demo_slosh.html) |
 | Refined waterfall and pillar | [waterfall_refined_dense.html](waterfall_refined_dense.html) |
 | Offset dam breaks | [demo_collision_offset.html](demo_collision_offset.html) |
-| CPU dam-break replay | [dam_break_cpu.html](dam_break_cpu.html) |
+| CPU dam-break replay | [dam_break_cpu.html](../dam_break_cpu.html) |
 
-Play from the beginning of either dam replay to see its gate lift. The lift is a visual introduction. The recorded solver steps start after it opens.
+The slosh and offset collision start directly on the recorded water motion.
 
 The HTMLs are self-contained. The 141 MB pillar replay uses Git LFS. To retrieve it in a local checkout, install Git LFS, then run `git lfs install` and `git lfs pull` from the repository root. You can also download the pillar file from its GitHub file page.
 
-The [rebuild commands](../results/README.md) use the original VTI recordings. The slosh and offset collision exports use `--release-gate`.
+The [rebuild commands](../../results/README.md) use the original VTI recordings.
 
 ## Regenerate from the Makefile outputs
 
@@ -25,10 +25,11 @@ cd "final demo"  # from the repository root
 bash regenerate_html.sh
 ```
 
-The script resolves inputs relative to the repository, so running it from this
-folder uses these inputs and writes into `ibraheem_golden/`:
+The script resolves inputs relative to the repository and writes into the parent
+`final demo/` folder. Copy updated slosh and collision exports here when preparing
+the presentation. This folder's pillar replay is the longer checkpointed run.
 
-| Input | Output in this folder |
+| Input | Output in the parent folder |
 |---|---|
 | `results/demo_slosh/flow.pvd` | `demo_slosh.html` |
 | `results/demo_collision_offset/flow.pvd` | `demo_collision_offset.html` |
@@ -71,9 +72,8 @@ laptop to view it.
 
 The 3D HTML exporter is `renderer/src/import_vtk.py`. The animation scripts in
 `scripts/` accept 2D CSV data and produce GIF/PNG files, so they cannot regenerate
-these 3D HTML replays. The Bash script uses the existing 3D exporter, original
-physical-time conversions, and visual release gates for the two dam scenes,
-including the CPU replay.
+these 3D HTML replays. The Bash script uses the existing 3D exporter and original
+physical-time conversions. The separate CPU replay retains its introductory gate.
 The fresh waterfall recording uses `flow.pvd`, not the historical stitched
 `flow_full.pvd` described above.
 
@@ -82,7 +82,7 @@ deleted or renamed by this script or by the Makefile targets.
 
 
 The CPU replay uses `results/dam_break_cpu/` with the same renderer,
-liquid-fraction field, physical time conversion, and release-gate effect as the GPU
+liquid-fraction field and physical time conversion as the GPU
 slosh replay. Open `dam_break_cpu.html` alongside `demo_slosh.html` for visual
 comparison. The field-by-field CPU/GPU comparison is documented in
-`../src_surface_cpu/validation.md`.
+`../../src_surface_cpu/validation.md`.
