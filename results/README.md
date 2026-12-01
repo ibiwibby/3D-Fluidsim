@@ -28,9 +28,9 @@ surface --dam --size 32 --length 64 --fill-height 24 --side-gap 2 --slip-walls -
 surface --collision --size 48 --length 112 --height 56 --fill-height 23 --side-gap 2 --slip-walls --reconstruct-wall-gas --move-droplets --allow-one-spray-cell --repair-spray-fill --repair-connected-fill --merge-wall-spray --wall-spray-grace 512 --tau .534369317712 --gravity -2.8e-5 --steps 15000 --output-every 50 --surface-only --output results/demo_collision
 surface --collision --collision-offset 7 --size 56 --length 112 --height 60 --fill-height 24 --side-gap 13 --slip-walls --reconstruct-wall-gas --move-droplets --allow-one-spray-cell --repair-spray-fill --repair-connected-fill --merge-wall-spray --wall-spray-grace 512 --tau .534369317712 --gravity -1.65e-5 --steps 16000 --output-every 60 --surface-only --output results/demo_collision_offset
 surface --slide --size 48 --length 112 --height 64 --fill-height 18 --side-gap 3 --ledge-length 72 --ledge-drop 12 --slip-walls --reconstruct-wall-gas --move-droplets --allow-one-spray-cell --repair-spray-fill --repair-connected-fill --merge-wall-spray --wall-spray-grace 512 --tau .534369317712 --gravity -1.4e-5 --steps 20000 --output-every 65 --surface-only --output results/demo_slide
-python renderer/src/import_vtk.py results/demo_slosh/flow.pvd renderer/output/demo_slosh.html --fill-field liquid_fraction --step-seconds 0.00020192751093846088 --release-gate
+python renderer/src/import_vtk.py results/demo_slosh/flow.pvd renderer/output/demo_slosh.html --fill-field liquid_fraction --step-seconds 0.00020192751093846088
 python renderer/src/import_vtk.py results/demo_collision/flow.pvd renderer/output/demo_collision.html --fill-field liquid_fraction --step-seconds 0.00018506962075390406
-python renderer/src/import_vtk.py results/demo_collision_offset/flow.pvd renderer/output/demo_collision_offset.html --fill-field liquid_fraction --step-seconds 0.00014206859694715124 --release-gate
+python renderer/src/import_vtk.py results/demo_collision_offset/flow.pvd renderer/output/demo_collision_offset.html --fill-field liquid_fraction --step-seconds 0.00014206859694715124
 python renderer/src/import_vtk.py results/demo_slide/flow.pvd renderer/output/demo_slide.html --fill-field liquid_fraction --step-seconds 0.00013086398382670817
 ```
 

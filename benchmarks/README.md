@@ -37,3 +37,20 @@ For an OpenMP CPU comparison, run `make run-threaded CXX=g++ THREADS=16`
 from `src_surface_cpu/`. Its logs go to
 `benchmarks/cpu_threaded/` and `summary.csv` reports `cpu_threads`. Back up the
 threaded logs before changing the thread count if you want a scaling series.
+
+## Local CUDA result
+
+The slosh benchmark from commit `58a502a` ran on an **RTX 3060 Ti (8 GiB)** under Windows with NVIDIA driver `610.88`. The native build used CUDA `13.2.78`, MSVC x64, and `-arch=sm_86 -O2 -lineinfo`. It ran the same solver arguments and output cadence as `make demo-slosh`.
+
+| Metric | Result |
+| --- | ---: |
+| Timesteps / VTI snapshots | 16,000 / 201 |
+| Total solver time | 10.204 s |
+| Timestep total | 7.412 s |
+| Timestep mean / median / p95 | 0.463 / 0.454 / 0.606 ms |
+| Snapshot total / mean | 2.388 s / 11.879 ms |
+| Timestep throughput across all lattice sites | 141.5 million site updates/s |
+
+Timing files are in [`benchmarks/ibra_3060ti_slosh/cuda/`](ibra_3060ti_slosh/cuda/). The recording and diagnostics are in `results/ibra_3060ti_slosh/`. Use this row as the local Windows reference when the RTX 3070 Ti result is available. Record its OS and compiler alongside its timings.
+
+See the [project and presentation handoff](ibra_3060ti_slosh/PROJECT_PROCESS.md) for the demo lineup, solver changes, and CPU baseline status.

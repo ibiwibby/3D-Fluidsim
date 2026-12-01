@@ -89,7 +89,7 @@ for i in "${!recordings[@]}"; do
     destination="$HTML_DIR/$recording.html"
     args=("$REPO_DIR/results/$recording/flow.pvd" "$destination"
           --fill-field liquid_fraction --step-seconds "${seconds[$i]}")
-    if [[ "$recording" != waterfall_refined_dense ]]; then
+    if [[ "$recording" == dam_break_cpu ]]; then
         args+=(--release-gate)
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
