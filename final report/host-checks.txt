@@ -1,0 +1,36 @@
+Report-preparation verification, December 3, 2026
+Transcription of commands, compiler settings, and result lines from this session.
+Source revision: 228308df585c26f05787a9a614f5ebca1692f697
+Environment: WSL2 Linux 6.18.58.1-microsoft-standard-WSL2, x86_64
+CPU reported by lscpu: Intel Core i7-12700H
+Compiler: g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+Each target executed once; combined command exited 0.
+
+make -C src_surface host-check
+Build: -std=c++17 -O2 -Wall -Wextra -Iinclude
+PASS: flat interface at rest, 100 steps
+PASS: conservative fringe cleanup and isolated-cell retention
+PASS: dam, 1000 steps, mass conserved; changed cells=114
+PASS: default 32 cubed dam, 1000 steps; changed cells=612
+PASS: simultaneous fill/empty conservation
+PASS: deferred conversion and traversal-order independence
+PASS: host algorithm tests (not CUDA execution)
+PASS: six VTI fields, binary offsets, vector ordering and PVD references
+
+make -C src_surface_cpu shared-check
+Build: -I../src_surface/include -std=c++17 -Wall -Wextra -O3
+PASS: CPU driver exactly matches existing host stages for 300 steps
+
+Both targets above emitted an existing -Wmisleading-indentation warning at
+src_surface/tests/host_checks.cpp:67. No source changes were made for it.
+
+make -C src_3D host-check
+Build: -std=c++17 -Wall -Wextra -Iinclude
+PASS: D3Q19 symmetry/moments, equilibrium, dimensions and output fixture
+PASS: VTI binary offsets, sizes, xyz ordering, vector components, time and PVD
+
+MPLCONFIGDIR=/tmp/report-mpl python 'final report/generate_figures.py'
+Generated six figure files; all nine OpenMP totals match raw summaries.
+
+No full CPU regression, CUDA run, sanitizer run, or historical performance
+rerun was executed during report preparation.
