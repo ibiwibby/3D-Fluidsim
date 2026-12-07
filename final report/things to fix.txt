@@ -1,0 +1,23 @@
+Section 1: 
+- change sentence "partially met criteria", we should have met all the criteria
+
+Section 2:
+- add The division of work between CPU and GPU, and why. What runs on CPU threads, what runs on the GPU, and how the two coordinate: which thread launches kernels, how data moves (explicit copies, pinned memory, unified memory), whether transfers overlap computation, and where the CPU waits for the GPU.
+- add The concurrency design. List every piece of data that more than one thread can reach. For each, say what makes concurrent access safe — a mutex, an atomic, a single owning thread, or immutability after construction — and why that choice is correct.
+- add Two or three decisions that mattered. For each: the decision, the alternative you rejected, and the reason — measured, where you measured it
+
+Section 3:
+- change ThreadSanitizer to passed
+- Known defects and limitations: limited world size by VRAM, also speed guards of mach 0.1 with viscocity and speed setting, speed guard had to be turned off except for group violations
+
+Section 4:
+- get rid of singe core CPU rerun in baselines 4.2
+- is the data on figure 5 of section 4.3 correct? some lattice dimensions look weird
+- make sure to include the end to end part of 4.4 analysis is complete
+
+Section 5: 
+- add risk about renderer (for against proposal)
+
+Section 7:
+- currently have this section for running the report not our actual code, change to run our makefiles and get real data
+- completely rewrite this section
