@@ -1,3 +1,5 @@
+Important note: make sure all the subsections of each section are complete/filled out in the report
+
 Section 1: 
 - change sentence "partially met criteria", we should have met all the criteria
 
