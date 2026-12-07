@@ -1,0 +1,203 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=.93in,footskip=.40in]{geometry}
+\usepackage{amsmath,booktabs,tabularx,array,graphicx,xcolor,fancyhdr,titlesec,xurl,hyperref}
+\definecolor{burnt}{HTML}{BF5700}
+\definecolor{ink}{HTML}{25333B}
+\definecolor{muted}{HTML}{505F65}
+\hypersetup{colorlinks=true,urlcolor=burnt,linkcolor=ink,pdftitle={3D Free-Surface Fluid Simulation},pdfauthor={Team Race Conditions}}
+\titleformat{\section}{\Large\rmfamily\bfseries\color{ink}}{\textcolor{burnt}{\thesection}}{.55em}{}
+\titleformat{\subsection}{\large\rmfamily\bfseries\color{ink}}{\thesubsection}{.55em}{}
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titlespacing*{\subsection}{0pt}{13pt}{5pt}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\small\rmfamily\color{muted}Race Conditions \enspace | \enspace ECE 379K}
+\fancyfoot[R]{\small\rmfamily\color{burnt}\thepage}
+\newcommand{\captionof}[2]{\refstepcounter{#1}\par{\small\raggedright\textbf{Figure \thefigure.} #2\par}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{7pt}\linespread{1.045}\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.22}\raggedbottom
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\newcommand{\criterion}{``We will consider the project successful if the simulator produces stable three-dimensional flow through a channel and around at least one solid obstacle, preserves total simulated mass within 0.5\%, and produces CPU and GPU results that agree within 1\% for the same test case.''}
+\newcommand{\chart}[3]{\begin{center}\includegraphics[width=#2\linewidth]{figures/#1}\captionof{figure}{#3}\end{center}}
+\begin{document}
+{\small\rmfamily\bfseries\color{burnt} ECE 379K \enspace / \enspace FINAL PROJECT REPORT}\par
+{\Huge\rmfamily\bfseries\color{ink}3D Free-Surface Fluid Simulation}\par
+{\large Lattice Boltzmann simulation on CPUs and GPUs}\par
+{\small\rmfamily Team Race Conditions \enspace | \enspace The University of Texas at Austin}\\
+{\small Harish Eakambaram (he3837) \quad Esteban Martinez (ecm3338)\\
+Ibraheem Moin (im22439) \quad Akshat Mehta (anm5453)}\par
+{\color{burnt}\rule{\linewidth}{1.1pt}}
+\section{Summary}
+We built a 3D fluid simulator that can send water down a ramp, split the flow around a pillar, and replay the whole scene in a browser. We divided the work between a lattice Boltzmann solver and a renderer. The solver computes the flow on a CPU or GPU and saves snapshots. The renderer turns those snapshots into a 3D replay that you can pause, scrub, and view from different angles. The dam break, offset collision, and waterfall all use this same pipeline.
+
+In our Vista slosh test, CUDA finished 16,000 steps in about 5.13 seconds. The 72-thread OpenMP run took 119.32 seconds. Once the lattice updates ran on the GPU, recording the flow became the largest single cost in the slosh. Writing the 201 snapshots, including the work needed to read and prepare them, took about three of those five seconds.
+
+Our proposal set a separate standard for the simulation itself. \criterion\ We partly met the criterion. The sphere-channel run remained stable and conserved mass within the target. On the slosh, the CPU and GPU reproduced the same aggregate diagnostics across 201 snapshots. Section 3 explains what we checked at the cell level.
+
+\chart{waterfall-section}{.98}{A vertical cut through the recorded waterfall at $y=64$. Blue marks water and gray marks solids. The reservoir drains over the ledge toward the pillar. Each panel samples liquid fractions from the same $256\times128\times128$ scene.}
+\newpage
+\section{What We Built}
+\subsection{Lattice Boltzmann Solver}
+We represent the tank as a 3D grid. At every site, the solver stores 19 populations $f_i$, each tied to a fixed direction $\mathbf c_i$. One represents fluid at rest, six point along the axes, and twelve point along face diagonals. Adding all 19 gives the density, $\rho=\sum_i f_i$. Adding them with their directions gives the population momentum, $\sum_i f_i\mathbf c_i$. Two equal populations moving in opposite directions both contribute to density, but their momenta cancel.
+
+Every timestep, collision moves the populations toward local equilibrium, gravity adds momentum, and streaming carries the resulting populations along lattice links \cite{guo}. At the free surface we also track how much water each site contains. We divide its liquid mass by its density to get the fill fraction. When an interface site fills or empties, the solver updates the neighboring site types and redistributes excess liquid mass. On links facing air, it reconstructs missing populations using atmospheric pressure \cite{korner}.
+
+\chart{architecture}{.65}{The CPU or CUDA solver writes the same snapshot format. The Python importer packages the recording, and the browser turns it into a replay.}
+\small
+\begin{tabularx}{\linewidth}{@{}p{.24\linewidth}Y@{}}\toprule
+Shared state & Ownership and synchronization \\\midrule
+Configuration and geometry & Read-only within each lattice pass.\\
+Populations, mass and types & A worker reads the previous stage and writes its own site's outputs. Separate proposal, recipient and excess arrays hold pending changes. OpenMP barriers or default-stream ordering publish the stage before reuse.\\
+Droplets and validation & Ordered proposal, claim and commit passes resolve cases where droplets target the same site. Device atomics accumulate validation counters. The host reads them through a blocking copy. On the CPU, one thread handles validation and droplets.\\
+Pointers, files, replay & The host thread swaps buffers, handles exceptional repairs and writes files. Browser JavaScript owns cached frames and mesh buffers; WebGL executes draws.\\\bottomrule
+\end{tabularx}\par\normalsize
+
+\newpage
+\subsection{Snapshot Output and Browser Renderer}
+The simulation and replay meet at the snapshot files. CUDA keeps the grid on the device between steps. The host reads validation counters after each step and copies the flow data back at snapshot points. It writes the sampled state to VTK ImageData files (VTI) and records their times in a PVD index \cite{vtk}. A full snapshot stores density, velocity, liquid fraction, liquid mass, cell type, and the solid mask. For the waterfall replay, liquid fraction and the solid mask are enough to draw the water and the tank.
+
+A Python importer packs the files into standalone HTML. During playback, JavaScript interpolates between saved frames and finds where the liquid fraction crosses 0.5. If one end of a grid edge has fill 1 and the other has fill 0.2, the visible surface crosses 62.5\% of the way along that edge. Those crossings form a mesh that Three.js draws in the browser \cite{three}. For diagnostic views, the viewer can use velocity to color by speed or density to show small changes in compression.
+
+The browser has to keep up as the grid grows. We compress the frame data, share repeated solid masks, and keep a small cache around the current playback time. The importer identifies cubes that could contain a surface, so the viewer can spend its time on the relevant part of the grid. It reuses mesh buffers and uploads only the ranges it draws. Rotating the camera reuses the mesh, so changing the view doesn't trigger another surface extraction. The solver benchmarks in Section 4 end when the files are written.
+
+% Optional manual capture: pause the golden HTML replay after the water splits around the pillar. Keep the timestep overlay and use a wide, oblique view.
+\IfFileExists{figures/waterfall-impact.png}{\begin{center}\includegraphics[width=\linewidth,height=1.75in,keepaspectratio]{figures/waterfall-impact.png}\captionof{figure}{Browser replay as the water divides around the pillar. The overlay identifies the displayed timestep.}\end{center}}{\vspace*{1.55in}}
+\newpage
+\section{Correctness}
+We checked the solver in three ways. The sphere channel tested whether the flow stayed stable around an obstacle. The host and CUDA fixtures checked individual operations such as streaming and mass redistribution. The slosh gave us a full run to compare across backends using the same input and snapshot times.
+
+The serial solver serves as our computational reference. Its field checker requires exact agreement in solid and cell-type labels, an absolute tolerance of $10^{-10}$ for continuous fields, and relative water-mass drift below $10^{-9}$. The continuous tolerance allows small rounding differences across implementations.
+
+\chart{slosh-agreement}{.92}{Vista c642-042, one serial and one CUDA slosh, $64\times32\times32$, sampled every 80 steps. The traces overlap at the plotted scale.}
+Across 201 saved slosh frames, serial and CUDA reported exactly the same number of interface sites. To compare mass, maximum speed, and bulk kinetic energy, we divided the largest absolute difference between runs by the peak serial value for each quantity. All three ratios were below $2.2\times10^{-14}$. These logs record global quantities. In a separate $32^3$ test, a per-site comparison found 32 cell-type differences at step 1,000 and 92 at step 5,000.
+
+\small
+\begin{tabularx}{\linewidth}{@{}p{.24\linewidth}Y@{}}\toprule
+Test or tool & Input, machine and outcome \\\midrule
+Host and shared-stage tests & i7-12700H, WSL2, GCC 11.4, one run per target. D3Q19 moments, equilibrium, binary VTI layout, rest, dam motion and mass redistribution passed. The CPU driver matched host stages for 300 steps.\\
+CUDA regression & Vista GH200, job 1192193, one invocation of \texttt{surface --check}. Completed with exit code zero, including rest and moving-interface fixtures.\\
+ThreadSanitizer & The OpenMP results are from functional tests. There is no final ThreadSanitizer record.\\
+Compute Sanitizer & The GH200 D2Q9 memcheck reported zero errors for initialization, collision, streaming and rest. Final D3Q19 memcheck is unverified. Final kernels use no explicit shared-memory arrays; no racecheck log is available.\\\bottomrule
+\end{tabularx}\par\normalsize
+
+The waterfall replay contains 712 frames through step 172,000, the last accepted output before a later mass check stopped the run. The model treats the air as a prescribed pressure and omits surface tension. Conservation and regression fixtures were the basis of our validation.
+
+\newpage
+\section{Performance}
+\subsection{Method}
+\small
+\begin{tabularx}{\linewidth}{@{}p{.23\linewidth}Y@{}}\toprule
+Condition & Measurement protocol \\\midrule
+Machine and build & The rerun used Vista node c642-042 (Grace CPU, GH200 120\,GB). CPU: \texttt{nvc++} 24.7, C++17, \texttt{-O3}, and \texttt{-fopenmp} for OpenMP. GPU: CUDA 12.5.82, GCC 11.5, \texttt{-O2 -lineinfo -arch=sm\_90}.\\
+Slosh comparison & $64\times32\times32$, 16,000 steps, full fields every 80 steps including step zero (201 snapshots). Each timing is from one run.\\
+Placement & The OpenMP sweep used static scheduling. Job 1192243 exposed one CPU core, which limited the rerun to serial and one-thread OpenMP.\\
+Grid stress test & Five CUDA grids, 600 steps, surface-only output every 200 steps, four snapshots. All three repetitions per grid completed. Reported size statistics are medians across runs.\\
+Timer boundary & Host monotonic clock around solver setup, timesteps, snapshots and cleanup. Step time includes validation and waits. Snapshot time includes readback, field extraction, diagnostics and writes. Timing export, HTML packing and browser playback are outside the timer.\\\bottomrule
+\end{tabularx}\par\normalsize
+\subsection{Baselines}
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Vista slosh benchmark & Serial (s) & OpenMP-1 (s) & OpenMP-72 (s) & CUDA (s)\\\midrule
+Presentation & 668.700 & 633.200 & 119.322 & 5.128\\
+Single-core CPU rerun & 253.165 & 251.385 & unavailable & 5.136\\\bottomrule
+\end{tabular}
+\end{center}
+The workload and output cadence were the same. CUDA took about 5.13\,s in both benchmarks. The different serial baselines give speedups of $130.4\times$ and $49.3\times$. The records do not identify why the serial timings differ.
+\subsection{Results}
+\chart{cpu-scaling}{.645}{Vista Grace CPU, full-field slosh, one run per point. Both curves use one OpenMP thread as the baseline. At 72 threads, OpenMP reaches $5.31\times$.}
+
+\newpage
+\chart{grid-sweep}{.87}{Vista GH200 CUDA, 600 steps and four surface-only snapshots. Each black mark denotes one run; orange circles show the median. Grid labels give lattice sites along each axis. The measurements span 8,192 to 4,194,304 sites.}
+Increasing lattice volume by $512\times$ raised median total time from 0.310 to 2.413\,s ($7.79\times$). Throughput based on aggregate timestep time rose from 102 to 2,820 million lattice-site updates/s. This counts the full grid per step, including gas and solid sites, and excludes snapshot time. The rise is consistent with fixed launch and host-control costs being spread over more sites. The CPU comparison comes from the full-field slosh at a single grid size.
+
+\chart{gpu-phases}{.87}{Vista GH200 node c642-042, one run per scene. The residual is solver time outside the two timed events. Separate host, copy, kernel and wait intervals were unavailable.}
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Scene and grid & Steps & Snapshots & Total (s) & Snapshot share\\\midrule
+Slosh, $64\times32\times32$ & 16,000 & 201 & 5.136 & 62.2\%\\
+Offset collision, $112\times56\times60$ & 16,000 & 268 & 10.348 & 65.6\%\\
+Waterfall, $256\times128\times128$ & 10,400 & 53 & 21.013 & 35.7\%\\\bottomrule
+\end{tabular}
+\end{center}
+The waterfall spent 13.11\,s advancing timesteps and 7.50\,s saving snapshots. It saves surface-only data every 200 steps, whereas slosh saves full fields every 80. For a separate comparison on the full-field slosh, the RTX 3060 Ti desktop took 10.204\,s and the RTX 3050 laptop took 14.185\,s, with one run each and host and storage time included.
+
+\newpage
+\subsection{Analysis}
+Most of the OpenMP speedup came from the first few dozen threads. Increasing the thread count from 48 to 72 cut runtime from 125.96 to 119.32\,s, about 5\%. The one-thread and 72-thread timings give an effective serial fraction of about 18\% under Amdahl's model \cite{amdahl}. That estimate includes parallel overhead. Output took 5.40\,s at 72 threads, leaving most of the runtime in the timestep loop, where parallel passes alternate with serial validation and synchronization.
+
+The GPU size sweep shows how much more work the device can handle per timestep. The largest grid had $512\times$ as many sites as the smallest, while its median timestep grew from 0.071 to 1.451\,ms. The host timers measure the combined cost of launches, kernels, and waits. In a separate 1,000-step sweep, both largest grids crossed the Mach 0.10 guard in all three trials. In the first trial at each size, the $192\times96\times96$ grid stopped at step 709 and the $256\times128\times128$ grid stopped at step 695. Those cells were connected to the bulk liquid, so the detached-spray exception did not apply. The 600-step sweep gave all five sizes a common interval in which to measure performance.
+
+\subsection{Impact of Moving the Solver to CUDA}
+In the presentation benchmark, the serial solver spent 665.04 of its 668.70\,s advancing timesteps. We assigned one GPU thread per site, kept the population arrays on the device, and swapped buffers between ordered passes. On CUDA, the same workload spent 1.68\,s advancing timesteps and 3.05\,s saving snapshots. The comparison measures the effect of moving the timestep loop to CUDA as a whole.
+
+The result changes what we would optimize next. On the logged 5.14\,s CUDA run, cutting timestep cost in half would bring the total to about 4.29\,s. Cutting snapshot cost in half would bring it to about 3.54\,s. Both projections hold the other measured costs fixed. The waterfall spends more time advancing the solver than writing output, so the best place to optimize depends on the scene and how often we record it.
+
+\newpage
+\section{Against the Proposal}
+The $64^3$ sphere channel completed 12,000 steps on the A100 with a maximum relative mass error of $6.67\times10^{-13}$. That meets the stability and conservation targets for the channel test. For CPU/GPU agreement, the slosh logs support agreement on global quantities. Comparing the same saved velocity, density, and fill fields site by site would complete that part of the proposal.
+
+\small
+\begin{tabularx}{\linewidth}{@{}p{.43\linewidth}Y@{}}\toprule
+Proposal risk & Outcome and response\\\midrule
+The simulation may produce fluid motion that looks reasonable but is numerically incorrect or becomes unstable after many steps. & The waterfall mass guard and two large-grid Mach failures bounded the accepted recordings. We retained the logs and compared numerical diagnostics alongside replays.\\
+GPU performance may be limited by memory access, kernel-launch overhead, or unnecessary transfers between the CPU and GPU. & Persistent device storage removed the need to copy the grid each step. Snapshot processing dominated slosh. Its transfer component remains unmeasured.\\
+A teammate is unavailable (illness, drop, November interviews). & The proposal planned reassignment after a week without commits. The retained records do not establish an absence or activation of this fallback.\\
+Additional risks encountered & 3D frame volume and remote display access complicated sharing. Surface-only VTI, compressed embedded fields and offline replay let the team distribute a recording without remote graphics.\\\bottomrule
+\end{tabularx}\par\normalsize
+
+The project progressed from the 2D checkpoint to a forced 3D channel and then to dam-break, collision and waterfall scenes for the final demo. We delivered the 3D path and changed the proposed adjustable inlet to body forcing. The final matched timing study moved to Vista GH200.
+
+\section{Team and Process}
+\subsection{Team Contributions}
+\small
+\begin{tabularx}{\linewidth}{@{}p{.26\linewidth}Y@{}}\toprule
+Member & Ownership and repository evidence\\\midrule
+Harish Eakambaram (he3837) & D3Q19 and free-surface integration, final CPU/OpenMP backend and benchmark integration (\texttt{7c8eaa3}, \texttt{a27fee9}, \texttt{58a502a}).\\
+Esteban Martinez (ecm3338) & Simulation recordings, surface support and RTX 3050 laptop benchmark (\texttt{a1af3cd}, \texttt{ee7acf1}, \texttt{228308d}).\\
+Ibraheem Moin (im22439) & Channel preset, offline replay, interface cleanup, earlier CPU baseline, demo and RTX 3060 Ti handoff (\texttt{6a42d05}, \texttt{463f62a}, \texttt{9dda3d2}, \texttt{a8ae6dc}, \texttt{84a7079}).\\
+Akshat Mehta (anm5453) & Proposal assigned benchmarking and visualization. Individual completed deliverables could not be verified from the available record.\\\bottomrule
+\end{tabularx}\par\normalsize
+
+\newpage
+\subsection{Roles and Collaboration}
+\small
+\begin{tabularx}{\linewidth}{@{}p{.14\linewidth}YY@{}}\toprule
+Member & Architecture and coordination & Performance and quality assurance\\\midrule
+Harish & Integrated the D3Q19 and surface solvers; prepared the final presentation (\texttt{74305e0}). & Integrated OpenMP and benchmark output. The checkpoint log attributes Vista execution and animation acceptance to him.\\
+Esteban & Contributed surface-model support (\texttt{ee7acf1}). Management or review ownership was unrecorded. & Recorded disturbance runs and the laptop benchmark; final sanitizer or profiling ownership is unverified.\\
+Ibraheem & Designed offline packaging and replay; prepared the checkpoint deck and final demo handoff. & Developed the earlier CPU baseline and conservative interface cleanup; supplied benchmark and replay artifacts.\\
+Akshat & Individual architecture and coordination evidence was unavailable. & The proposal assigned the performance study and visualization tools. Completed performance or QA actions need team confirmation.\\\bottomrule
+\end{tabularx}\par\normalsize
+The source history has 31 commits, including two merges. We used local Makefile tests and recorded Vista runs to check the solver. The project materials document those checks more fully than the team's reviews or meeting schedule.
+\subsection{Retrospective}
+Sharing the C++ update routines let us check the core model on a laptop and carry the same equations into CUDA. We would also share the order of the interface passes next time. A change in when a site fills or empties can affect its neighbors on the next step, and a short recording with all six fields would make those differences easier to trace.
+
+Saving the simulation and viewing it separately worked well. We could generate the waterfall on Vista and inspect it repeatedly without occupying the GPU node. We would apply the same approach to validation: keep one full recording for comparisons and use compact logs for performance sweeps. For the CPU scaling run, checking the job's CPU mask before starting would have caught the one-core allocation immediately.
+
+\newpage
+\section{Reproducing Our Results}
+The archived Vista builds used \texttt{3d6ff01} from \href{https://github.com/ibiwibby/3D-Fluidsim/tree/3d6ff017cb4e7cf24e6d10777c69eda250589106}{ibiwibby/3D-Fluidsim}. The drivers generate geometry from flags. Slosh uses $\tau=0.534369317712$, vertical gravity $-2\times10^{-5}$ in lattice units and a 24-site fill height. The archived per-case \texttt{command.sh}, environment logs and \texttt{run.txt} files record options, source hashes and output settings. The CUDA runner enables timing on additional grids and output modes in a private build copy.
+
+Run these commands in \texttt{final report/} with Python 3, NumPy and Matplotlib. The timing script reads the bundled archives and prints the values in Sections 3--4. The waterfall figure uses three tracked VTI snapshots.
+\begin{flushleft}\small\ttfamily
+python reproduce/figures.py\\
+python reproduce/architecture.py\\
+python reproduce/waterfall.py ../results/waterfall\_refined\_dense\\
+tectonic report.tex
+\end{flushleft}
+From the repository root in a Vista shell, set \texttt{r="final report/reproduce"}. Request a GH200 allocation with \texttt{idev -p gh-dev -N 1 -n 1 -t 01:00:00}. On the allocated node load CUDA 12.5, confirm GPU access, and run the commands below. The scripts save commands and timing archives under scratch. The first suite includes the 1,000-step stress test.
+\begin{flushleft}\small\ttfamily
+REGRESSION=1 bash "\$r/3dfluid-vista-gpu-suite.sh" "\$PWD"\\
+SWEEP\_ONLY=1 SWEEP\_STEPS=600 bash "\$r/3dfluid-vista-gpu-sweep.sh" "\$PWD"
+\end{flushleft}
+For CPU runs, load the NVIDIA HPC 24.7 compiler environment. Request one task with 72 CPUs, then launch the runner in a Slurm job step with explicit CPU binding.\begin{flushleft}\small\ttfamily idev -p gh-dev -N 1 -n 1 --cpus-per-task=72 -t 01:30:00\\ CXX=nvc++ srun -n 1 -c 72 --cpu-bind=cores bash "\$r/3dfluid-vista-cpu-suite.sh" "\$PWD"\end{flushleft} Verify the job-step CPU count with \texttt{nproc}. The plot uses the presentation CSV for the OpenMP scaling runs. Use \texttt{make -C src\_surface host-check}, \texttt{make -C src\_surface\_cpu shared-check} and \texttt{make -C src\_3D host-check} from the repository root for the recorded host fixtures.
+\begin{thebibliography}{9}
+\small
+\setlength{\itemsep}{2pt}
+\bibitem{guo} Z. Guo, C. Zheng, and B. Shi. Discrete lattice effects on the forcing term in the lattice Boltzmann method. \emph{Physical Review E} 65, 046308 (2002). \href{https://doi.org/10.1103/PhysRevE.65.046308}{DOI}.
+\bibitem{korner} C. K\"orner, M. Thies, T. Hofmann, N. Th\"urey, and U. R\"ude. Lattice Boltzmann model for free surface flow for modeling foaming. \emph{Journal of Statistical Physics} 121, 179--196 (2005). \href{https://portal.fis.tum.de/en/publications/lattice-boltzmann-model-for-free-surface-flow-for-modeling-foamin/}{Publication record}.
+\bibitem{vtk} Kitware. \emph{VTK XML File Formats: ImageData}. \href{https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html}{Documentation}.
+\bibitem{three} Three.js authors. \emph{Three.js}, release r160, MIT license. \href{https://github.com/mrdoob/three.js/blob/r160/LICENSE}{License}.
+\bibitem{amdahl} G. M. Amdahl. Validity of the single processor approach to achieving large scale computing capabilities. \emph{AFIPS Spring Joint Computer Conference}, 483--485 (1967). \href{https://doi.org/10.1145/1465482.1465560}{DOI}.
+\end{thebibliography}
+\end{document}
